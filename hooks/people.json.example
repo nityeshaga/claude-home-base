@@ -1,0 +1,10 @@
+{
+  "alice-gh": {
+    "name": "Alice Example",
+    "emails": ["alice@example.com", "1234567+alice-gh@users.noreply.github.com"]
+  },
+  "bob-gh": {
+    "name": "Bob Example",
+    "emails": ["bob@example.com"]
+  }
+}
