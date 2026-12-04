@@ -324,11 +324,11 @@ def _is_channel_private(channel_id: str) -> bool:
 
 
 def _channel_allowed(channel_id: str, channel_type: str) -> bool:
-    """True if Andy should respond in this channel.
+    """True if the bot should respond in this channel.
 
     - DMs (im) and group DMs (mpim): always pass; gated by AUTHORIZED_USERS elsewhere.
     - Private channels: always pass — Slack only delivers events for channels
-      Andy's a member of, so receiving an event implies she's been explicitly
+      the bot is a member of, so receiving an event implies it has been explicitly
       invited. Membership = consent to participate. Note: modern private
       channels report `channel_type: "channel"` (not "group"), so we check
       `is_private` via the channel object.
@@ -1633,7 +1633,7 @@ def send_blocks_to_channel(
 
 
 # ---------------------------------------------------------------------------
-# Read access (CLI mode) — read messages from any channel Andy has scope for
+# Read access (CLI mode) — read messages from any channel the bot has scope for
 # ---------------------------------------------------------------------------
 
 
@@ -1644,8 +1644,8 @@ def fetch_channel_history(
 ) -> str:
     """Return formatted message history for a channel, or a single thread.
 
-    Works for any channel type Andy's token has scope for. Private channels
-    require Andy to be a member. Public channels do not — `channels:history`
+    Works for any channel type the bot's token has scope for. Private channels
+    require the bot to be a member. Public channels do not — `channels:history`
     scope is sufficient. If she gets `not_in_channel`, she can self-join via
     `slack_client.conversations_join(channel=...)` for public channels.
     """
@@ -1828,7 +1828,7 @@ def process_message_async(event: dict) -> None:
         channel_name = _get_channel_name(channel)
         prefix = (
             f"A new message in #{channel_name}. "
-            "Only respond if you're directly addressed by your name 'Andy' or tagged "
+            f"Only respond if you're directly addressed by your name '{BOT_DISPLAY_NAME}' or tagged "
             "or if you're already part of the conversation thread. "
             "Respond with exactly \"SKIP\" in ALL other cases. "
             "Don't say 'Skipping this as it's not relevant' or 'Nothing for me to do here' "
@@ -1840,7 +1840,7 @@ def process_message_async(event: dict) -> None:
         channel_name = _get_channel_name(channel)
         prefix = (
             f"[Reminder: #{channel_name} is a shared, multi-person space.] "
-            "Only respond if you're directly addressed by name 'Andy', tagged, or "
+            f"Only respond if you're directly addressed by name '{BOT_DISPLAY_NAME}', tagged, or "
             "actively part of this exchange. In all other cases respond with exactly "
             "\"SKIP\" and nothing else — that suppresses the message in Slack.\n\n"
         )
@@ -2420,9 +2420,9 @@ def handle_block_action(ack, body):
             "channel": body["channel"]["id"],
             "ts": message["ts"],  # :eyes: lands on the clicked message
             "thread_ts": message.get("thread_ts") or message["ts"],
-            # "Andy" in the text keeps this from being SKIPped by the
+            # The bot's name in the text keeps this from being SKIPped by the
             # channel-relevance filter when the click starts a fresh session
-            "text": f"[Button click for Andy: {_get_user_name(user_id)} clicked {desc} "
+            "text": f"[Button click for {BOT_DISPLAY_NAME}: {_get_user_name(user_id)} clicked {desc} "
                     f"(action_id: {action.get('action_id', '')})]",
             # unique per click so repeat clicks on one message aren't deduped
             "client_msg_id": f"{action.get('action_id', '')}:{action.get('action_ts', '')}",
@@ -2811,6 +2811,9 @@ def main():
     signal.signal(signal.SIGINT, lambda s, f: sys.exit(0))
 
     logger.info(f"{BOT_DISPLAY_NAME} starting on port {PORT}")
+    if not AUTHORIZED_USERS:
+        logger.warning("AUTHORIZED_USERS is empty: anyone in the Slack workspace can use this bot. "
+                       "Set it in .env to the Slack user IDs you trust.")
     logger.info(f"Authorized users: {AUTHORIZED_USERS or 'all'}")
     logger.info(f"Allowed channel substrings: {ALLOWED_CHANNEL_SUBSTRINGS or '(all channels)'}")
     logger.info(f"Project dir: {PROJECT_DIR}")

@@ -94,8 +94,8 @@ in one workspace (handy for side-by-side comparison).
 **How it works:** `bot_codex.py` drives `codex app-server` over JSON-RPC on
 stdio, mirroring the one-process-per-thread model of the Claude path. Threads
 resume across messages, output streams to Slack, and mid-turn follow-ups steer
-the running turn — exactly like the Claude backend. `bot.py` imports it lazily,
-so if you never use Codex you pay nothing.
+the running turn — exactly like the Claude backend. It starts no process until a
+room is set to a Codex model, so if you never use Codex you pay nothing.
 
 **Enable it:**
 

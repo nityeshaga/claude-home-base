@@ -67,7 +67,7 @@ directories:
     name: diary
     type: markdown
 
-  - path: ~/.claude/projects/-Users-luo
+  - path: ~/.claude/projects/-Users-$USER
     name: conversations
     type: jsonl
 

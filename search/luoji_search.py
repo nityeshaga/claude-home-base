@@ -35,9 +35,10 @@ CONFIG_PATH = Path(__file__).parent / "config.yaml"
 def load_config():
     with open(CONFIG_PATH) as f:
         cfg = yaml.safe_load(f)
-    cfg["database"] = os.path.expanduser(cfg["database"])
+    # $USER and ~ both work in config paths
+    cfg["database"] = os.path.expanduser(os.path.expandvars(cfg["database"]))
     for d in cfg["directories"]:
-        d["path"] = os.path.expanduser(d["path"])
+        d["path"] = os.path.expanduser(os.path.expandvars(d["path"]))
     return cfg
 
 
