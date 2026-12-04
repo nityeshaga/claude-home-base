@@ -17,20 +17,25 @@ A complete setup for turning a spare Mac (Mini, MacBook Air, whatever) into a de
 - A Mac you can leave running (Mac Mini, old MacBook Air, etc.)
 - [Claude Code Max subscription](https://claude.ai) ($200/month)
 - A Slack workspace
-- A domain for Cloudflare Tunnel (any domain works)
+- A domain whose DNS is on Cloudflare, for the tunnel (any domain works)
+- A free [Tailscale](https://tailscale.com) account, to reach the Mac's pages from your own devices
 
 ## Quick start
 
-1. **Follow the setup guide** at **[nityeshaga.github.io/claude-home-base](https://nityeshaga.github.io/claude-home-base/)** — it walks you through everything step by step
+1. **Follow the setup guide** at **[nityeshaga.github.io/claude-home-base](https://nityeshaga.github.io/claude-home-base/)** — it walks you through everything step by step. If your own coding agent is doing the setup, give it [`SETUP.md`](SETUP.md): the same path, with each step marked as yours or the agent's and a check after each one
 2. **Set up hardware** — plug in your Mac, configure it for always-on use
 3. **Deploy the Slack bot** — Cloudflare Tunnel + Flask, production-standard
-4. **Install the starter kit** — the final step in the guide has you paste one prompt into Claude Code. It clones this repo, installs plugins, asks you a few questions, and writes its own identity. You watch it come alive.
+4. **Install the starter kit** — Phase 4 of the guide has you paste one prompt into Claude Code. It clones this repo, installs plugins, asks you a few questions, and writes its own identity. You watch it come alive.
 
 ## What's in the box
 
 ```
 bot.py                  # Slack bot (Flask + HTTP Events API)
 bot_codex.py            # Optional Codex backend (drives `codex app-server` instead of Claude)
+home_tab.py             # The bot's Home tab in Slack: model pickers, machine health, notepad summary
+claude_accounts.py      # Optional: run on several Claude subscriptions, moving off one that hits its limit
+claude-account-env.sh   # The same account pick for scheduled jobs (source it before `claude -p`)
+SETUP.md                # The setup path as a runbook for an agent
 index.html              # Setup guide (GitHub Pages)
 CLAUDE.md.example       # Template for your AI's operations manual
 identity.md             # Your AI's soul (principles + self-authored identity)
@@ -40,11 +45,13 @@ model-config.json.example  # Per-channel/DM model + effort config template
 settings.json.example   # Claude Code settings template (permissions, plugins)
 requirements.txt        # Python dependencies
 
-misc/file-explorer/     # Web file browser: markdown + HTML comments, /models page, task monitor
+misc/file-explorer/     # Web file browser: edit and comment on files, read session transcripts, edit scheduled tasks, pick models
 search/                 # Hybrid keyword + vector search over local files and conversation logs
-jobs/                   # Scheduled (launchd) jobs, starting with the daily diary
+jobs/                   # Scheduled (launchd) jobs, one folder per task: daily diary, resource watchdog, search index
+notepad/                # What is waiting on each person: a `notepad` command with the rules in code, and a page to act from
+hooks/                  # Claude Code hooks that block pushes and commits under the wrong person's identity
 trust-battery/          # Nightly judge that sets how much autonomy your AI gets per person
-voice-bridge/           # Call your AI: browser or Telegram voice → GPT-Live-1 → the same Claude sessions (see voice-bridge/README.md)
+voice-bridge/           # Call your AI: browser or Telegram voice → GPT-Live → the same Claude sessions (see voice-bridge/README.md)
 
 plugins/
 ├── coding/             # Precision coding tools
@@ -59,6 +66,8 @@ plugins/
 │       ├── demo-video/       # Product demo videos through a gated taste workflow
 │       ├── lets-brainstorm/  # Timed coaching sessions
 │       ├── help-me-write/    # Collaborative writing (keeps your voice)
+│       ├── help-me-write-like-laura/  # An interview that pulls stories out of your work, written in your words
+│       ├── video-explainer/  # Narrated explainer videos built on real material
 │       └── interview-me/     # Timed discovery interviews
 ├── more-ai/            # Gemini and OpenAI image generation, thinking
 │   └── skills/
@@ -82,7 +91,7 @@ You (anywhere) → Slack → Cloudflare Tunnel → Your Mac → Claude Code CLI
 
 ## Voice (optional)
 
-[`voice-bridge/`](voice-bridge/) adds a second medium into the same AI: a phone page in the browser, or a Telegram call, answered by OpenAI's GPT-Live-1 in client-delegation mode with a Claude Code session as the brain. One call is one Slack DM thread and one fresh Claude session, so anything visual lands in the thread and replying there afterwards continues the call. See its README for the architecture, setup and the Telegram caveat.
+[`voice-bridge/`](voice-bridge/) adds a second medium into the same AI: a phone page in the browser, or a Telegram call, answered by OpenAI's GPT-Live in client-delegation mode with a Claude Code session as the brain. One call is one Slack DM thread and one fresh Claude session, so anything visual lands in the thread and replying there afterwards continues the call. See its README for the architecture, setup and the Telegram caveat.
 
 ## Codex backend (optional)
 
@@ -139,7 +148,25 @@ is reread on every message.
 - **In-thread stop** — type a bare `stop` in a thread where the bot is mid-run to interrupt it (like Esc in the terminal); the session survives with full context, so your next message steers it in the new direction
 - **Mid-turn steering** — message a thread while the bot is mid-run and it sees your message at the next tool-call boundary, inside the same turn (like typing without Esc in the terminal); no more waiting for the whole task to finish before you can course-correct
 - **Session notices** — small grey notes in the thread for the model actually serving it, each 100k tokens of context used, and each skill invoked; they never enter the model's context
-- **No silent drops** — a turn that ends without a reply, a process that dies mid-turn, and a usage limit each get a message in the thread instead of nothing
+- **No silent drops** — a turn that ends without a reply, a process that dies mid-turn, and a usage limit each get a message in the thread instead of nothing. With several subscriptions set up, an ask that hits a limit is first rerun on another account
+- **Home tab** — the bot's Home tab in Slack shows a model picker for every room, machine health, and a short notepad summary. Each section appears only when its source is set up (`RESOURCE_WATCHDOG_PATH`, `HOME_TAB_BRIEFS`). Needs the Home Tab turned on and the `app_home_opened` event in your Slack app. `python home_tab.py [USER_ID]` republishes it without a restart
+- **Several subscriptions** — list more than one Claude subscription in `~/.config/claude-tokens/accounts.json` and the bot runs each new session on the first one with room. A thread moves to another account between turns when its own is refusing, and the limit pause applies only when none has room. See below
+- **Command-center entry point** — `POST /command-center/act` on localhost lets the [notepad](notepad/) page start or resume a session for an item. It answers 404 until the notepad is installed
+
+## Several Claude subscriptions (optional)
+
+One subscription has a weekly limit, and an always-on assistant with scheduled jobs can reach it. If you pay for more than one, [`claude_accounts.py`](claude_accounts.py) spreads the work.
+
+1. On the Mac, run `claude setup-token` once per subscription and save each token to its own file in `~/.config/claude-tokens/` (`chmod 600`).
+2. Write `~/.config/claude-tokens/accounts.json`, in order of preference:
+   ```json
+   {"threshold": 0.95,
+    "accounts": [{"email": "first@example.com",  "token_file": "first.token"},
+                 {"email": "second@example.com", "token_file": "second.token"}]}
+   ```
+3. Check it: `python claude_accounts.py status` prints each account's usage and which one is picked.
+
+The bot and the voice bridge pick an account for each new session. Scheduled jobs do the same when their wrapper runs `source ~/claude-home-base/claude-account-env.sh` right before `claude -p`. With no `accounts.json`, everything uses the machine's own login, as before.
 
 ## License
 

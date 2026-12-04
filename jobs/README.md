@@ -36,6 +36,8 @@ You can read a task's status off the filesystem:
 
 Labels are `com.claude.<task>` for recurring jobs and `com.oneshot.<yyyy-mm-dd>-<task>` for jobs meant to fire once. Add your own prefix per project if you like (the file explorer's Tasks page takes a list of prefixes).
 
+The file explorer's Tasks page reads this layout and can edit a task's prompt, schedule and state.
+
 Always-on servers (the Slack bot, the file explorer, the voice bridge) are not tasks. Their plist is a real file in `~/Library/LaunchAgents/` and their code and logs stay in their own folder.
 
 Use launchd, not cron. cron cannot reach the macOS Keychain, so Claude Code's login fails under it.

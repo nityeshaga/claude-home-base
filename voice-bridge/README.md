@@ -84,6 +84,10 @@ The bridge sets `VOICE_CALL`, `CLAUDE_CHANNEL_ID`, `CLAUDE_THREAD_TS` and `CLAUD
 
 If the bot's folder has `claude_accounts.py` and you have set up `~/.config/claude-tokens/accounts.json` (see the root README), each call's Claude session runs on the account that module picks, the same as Slack threads. Without it, calls use this machine's own login.
 
+### In the file explorer
+
+Each call's transcript appears on the file explorer's conversations page. The explorer looks in this repo's `voice-bridge/` by default; set `FILE_EXPLORER_VOICE_BRIDGE_DIR` if yours is elsewhere. Set `FILE_EXPLORER_VOICE_URL` to the bridge's page and the explorer shows a call button.
+
 ### Who can call
 
 The bridge answers only this machine and Tailscale addresses; everything else gets a 403, on the page and on the call socket. Picking up starts a Claude session with full access as the default caller, so someone on the same Wi-Fi must not be able to. `VOICE_ALLOWED_NETS` lets more ranges in.

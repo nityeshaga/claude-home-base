@@ -116,6 +116,10 @@ alias lsearch="/path/to/search/venv/bin/python3 /path/to/search/luoji_search.py 
 
 Then: `lsearch "your query here"`
 
+## In the file explorer
+
+Set `FILE_EXPLORER_SEARCH_DB` to this folder's `search.db` and the file explorer's search box also searches inside files through this index.
+
 ## Nightly Re-indexing
 
 Use launchd (macOS) to keep the index fresh. A ready-made job is in [`../jobs/search-index/`](../jobs/search-index/). The indexer skips unchanged files, so nightly runs are fast.

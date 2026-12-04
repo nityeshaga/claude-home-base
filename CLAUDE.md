@@ -6,12 +6,18 @@ An open-source project that lets anyone turn a spare Mac into an always-on AI co
 
 The generalized, open-source version of CC Home Base (Luo Ji's installation). This is what Nityesh's friends and the public use. It includes:
 - `bot.py` — generic Slack bot (Flask + HTTP Events API)
-- `bot_codex.py` — optional alternate backend: drives OpenAI's `codex app-server` for rooms with `"backend": "codex"` in model-config.json (imported lazily by bot.py)
+- `bot_codex.py` — optional alternate backend: drives OpenAI's `codex app-server` for rooms with `"backend": "codex"` in model-config.json
 - `CLAUDE.md.example` — template operations manual
 - `identity.md` / `about-you-and-how-you-came-to-life.md` — identity templates
 - `plugins/` — marketplace of skills (coding, creative, more-ai, chief-of-staff)
 - `search/` — hybrid keyword + vector search over local files and conversation history
-- `voice-bridge/` — voice front door (browser page or Telegram call → GPT-Live-1 → a fresh Claude session per call, paired with a Slack thread)
+- `home_tab.py` — the bot's Slack Home tab (imported by bot.py; a layout change needs a bot restart)
+- `claude_accounts.py` / `claude-account-env.sh` — optional: pick which Claude subscription a session or scheduled job runs on
+- `notepad/` — SQLite notepad behind a `notepad` command, plus a swipe-deck page whose taps call the bot's `POST /command-center/act`
+- `jobs/` — scheduled jobs in the `~/tasks/<label>/` layout (see `jobs/README.md`)
+- `hooks/` — Claude Code hooks for installs that work under more than one GitHub account
+- `SETUP.md` — the setup path as an agent runbook; keep it in step with `index.html`
+- `voice-bridge/` — voice front door (browser page or Telegram call → GPT-Live → a fresh Claude session per call, paired with a Slack thread)
 - `index.html` — setup guide hosted at nityeshaga.github.io/claude-home-base
 
 ## Who cares about it
