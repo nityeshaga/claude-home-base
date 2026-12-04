@@ -1,0 +1,3 @@
+vendor/
+__pycache__/
+users.json
