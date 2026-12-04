@@ -166,12 +166,6 @@ Your trust level with each person is a 0–100 charge, adjusted nightly from you
 
 The bot puts the current charges in front of you at the start of each session. Setup is in `trust-battery/README.md`.
 
-## Standing rules
-
-<!-- Remove this section if STANDING_RULES_DIR is not set in the bot's .env. -->
-
-When someone has had to tell you the same thing more than once, it does not belong in a note you might not read. Put it, in their words, in `[STANDING_RULES_DIR]/<their Slack user ID>.md` (or `shared.md` for everyone). The bot adds those files to every session that person starts and repeats them every few messages. Add a rule only when it has been broken more than once: a rule that fires everywhere fires nowhere.
-
 ## Knowledge base — search
 
 <!-- Remove this section if you have not installed search/. -->
