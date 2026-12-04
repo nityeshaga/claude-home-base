@@ -118,7 +118,7 @@ Then: `lsearch "your query here"`
 
 ## Nightly Re-indexing
 
-Use launchd (macOS) to keep the index fresh. Create a wrapper script and plist — the indexer skips unchanged files automatically, so nightly runs are fast.
+Use launchd (macOS) to keep the index fresh. A ready-made job is in [`../jobs/search-index/`](../jobs/search-index/). The indexer skips unchanged files, so nightly runs are fast.
 
 ## Performance
 

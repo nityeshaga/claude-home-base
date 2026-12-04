@@ -46,107 +46,53 @@ See `example.json` for the schema. Initialize each team member at 50%:
 }
 ```
 
-### 2. Set up the judge job
+### 2. Set up the two jobs
 
-Create a shell wrapper script (`~/scripts/trust-battery.sh`):
+Both jobs use the one-folder-per-task layout described in [`../jobs/README.md`](../jobs/README.md). Read that first.
 
 ```bash
-#!/bin/bash
-set -euo pipefail
-LOG=~/scripts/trust-battery.log
-
-echo "$(date '+%Y-%m-%d %H:%M:%S') | START trust-battery" >> "$LOG"
-
-claude -p "$(cat ~/trust-battery/battery-judge-prompt.md)" \
-  --model claude-opus-4-6 \
-  --permission-mode dontAsk \
-  2>&1 | tail -20 >> "$LOG"
-
-echo "$(date '+%Y-%m-%d %H:%M:%S') | DONE trust-battery" >> "$LOG"
+for job in trust-battery trust-battery-reflect; do
+  mkdir -p ~/tasks/com.claude.$job/logs
+done
+cp trust-battery/battery-judge-prompt.md   ~/tasks/com.claude.trust-battery/prompt.md
+cp trust-battery/self-reflection-prompt.md ~/tasks/com.claude.trust-battery-reflect/prompt.md
 ```
 
-### 3. Set up the reflection job
-
-Create another wrapper (`~/scripts/trust-battery-reflect.sh`):
+Give each folder this `run.sh`. The reflection job's copy keeps the weekend check; delete those four lines from the judge's copy.
 
 ```bash
 #!/bin/bash
-set -euo pipefail
-LOG=~/scripts/trust-battery-reflect.log
+{
+DIR="$(cd "$(dirname "$0")" && pwd)"
+LOG="$DIR/logs/run.log"
+mkdir -p "$DIR/logs"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-# Skip weekends
-DOW=$(date +%u)
-if [ "$DOW" -ge 6 ]; then
-  echo "$(date '+%Y-%m-%d %H:%M:%S') | SKIP weekend" >> "$LOG"
-  exit 0
+# Reflection only: skip weekends
+if [ "$(date +%u)" -ge 6 ]; then
+  echo "$(date '+%F %T') SKIP weekend" >> "$LOG"; exit 0
 fi
 
-echo "$(date '+%Y-%m-%d %H:%M:%S') | START trust-battery-reflect" >> "$LOG"
-
-claude -p "$(cat ~/trust-battery/self-reflection-prompt.md)" \
-  --model claude-opus-4-6 \
-  --dangerously-skip-permissions \
-  2>&1 | tail -20 >> "$LOG"
-
-echo "$(date '+%Y-%m-%d %H:%M:%S') | DONE trust-battery-reflect" >> "$LOG"
+echo "$(date '+%F %T') START" >> "$LOG"
+[ -f ~/claude-home-base/claude-account-env.sh ] && source ~/claude-home-base/claude-account-env.sh
+claude -p --dangerously-skip-permissions "$(cat "$DIR/prompt.md")" >> "$LOG" 2>&1
+echo "$(date '+%F %T') DONE (exit=$?)" >> "$LOG"
+}
 ```
 
-### 4. Schedule with launchd
+### 3. Schedule with launchd
 
-Create plist files in `~/Library/LaunchAgents/`:
+Copy [`../jobs/daily-diary/task.plist`](../jobs/daily-diary/task.plist) into each folder and change three things: the label (every place `com.claude.daily-diary` appears), `YOUR_USERNAME`, and the time. The judge runs at 3:00 AM and the reflection at 4:00 AM, so the reflection reads the judge's fresh entries.
 
-**Judge** (`com.claude.trust-battery.plist`) — runs at 3:00 AM:
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.claude.trust-battery</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/bin/bash</string>
-        <string>/Users/YOUR_USERNAME/scripts/trust-battery.sh</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Hour</key>
-        <integer>3</integer>
-        <key>Minute</key>
-        <integer>0</integer>
-    </dict>
-</dict>
-</plist>
-```
+Load each one:
 
-**Reflection** (`com.claude.trust-battery-reflect.plist`) — runs at 4:00 AM:
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.claude.trust-battery-reflect</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/bin/bash</string>
-        <string>/Users/YOUR_USERNAME/scripts/trust-battery-reflect.sh</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Hour</key>
-        <integer>4</integer>
-        <key>Minute</key>
-        <integer>0</integer>
-    </dict>
-</dict>
-</plist>
-```
-
-Load them:
 ```bash
-launchctl load ~/Library/LaunchAgents/com.claude.trust-battery.plist
-launchctl load ~/Library/LaunchAgents/com.claude.trust-battery-reflect.plist
+for job in trust-battery trust-battery-reflect; do
+  bash -n ~/tasks/com.claude.$job/run.sh
+  ln -s ../../tasks/com.claude.$job/task.plist ~/Library/LaunchAgents/com.claude.$job.plist
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.claude.$job.plist
+done
+launchctl list | grep trust-battery
 ```
 
 ### 5. Enable in bot

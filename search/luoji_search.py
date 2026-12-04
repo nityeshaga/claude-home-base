@@ -273,7 +273,7 @@ def get_model():
     global _model
     if _model is None:
         from fastembed import TextEmbedding
-        print("Loading embedding model...")
+        print("Loading embedding model...", file=sys.stderr)
         _model = TextEmbedding("BAAI/bge-small-en-v1.5")
     return _model
 
