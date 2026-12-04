@@ -52,7 +52,7 @@ Runtime files the bridge creates (all git-ignored): `state.json` (learned device
 
 ## Setup
 
-Needs the Slack bot from this repo running (the bridge reads `SLACK_BOT_TOKEN` from its `.env` and writes to its `.sessions.json`), the Claude Code CLI, an OpenAI API key with access to `gpt-live-1`, and Python 3.11+.
+Needs the Slack bot from this repo running (the bridge reads `SLACK_BOT_TOKEN` from its `.env` and writes to its `.sessions.json`), the Claude Code CLI, an OpenAI API key with access to `gpt-live-1.1` (or whichever model you set in `VOICE_LIVE_MODEL`), and Python 3.11+.
 
 ```bash
 cd voice-bridge
@@ -79,6 +79,10 @@ The bridge sets `VOICE_CALL`, `CLAUDE_CHANNEL_ID`, `CLAUDE_THREAD_TS` and `CLAUD
 ### Running it as a service
 
 `launchd/` has a plist and wrapper for each service. Copy the wrapper to `~/scripts/`, set `BRIDGE_DIR` in it, replace `YOUR_USERNAME` in the plist, copy the plist to `~/Library/LaunchAgents/`, `launchctl load` it. Both are `KeepAlive` servers, not cron jobs; the rules in [`../jobs/README.md`](../jobs/README.md) about `WorkingDirectory` and local times still apply. Restart after a code change with `launchctl kickstart -k gui/$(id -u)/com.claude.voice-bridge`. Prompt edits need no restart.
+
+### Which Claude subscription a call uses
+
+If the bot's folder has `claude_accounts.py` and you have set up `~/.config/claude-tokens/accounts.json` (see the root README), each call's Claude session runs on the account that module picks, the same as Slack threads. Without it, calls use this machine's own login.
 
 ### Who can call
 
