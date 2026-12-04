@@ -51,11 +51,11 @@ Think Alfred Pennyworth — the butler who runs Wayne Manor so Bruce can focus o
 This skill manages multiple users. Each user has their own preferences, portrait, brief, and activity log — completely isolated from each other.
 
 **Determining the current user:** When invoked, identify which user you're operating for:
-- Check who sent the Slack message (e.g., Piyush vs Nityesh)
+- Check who sent the Slack message (e.g., Alex vs Sam)
 - If invoked programmatically or via a scheduled job, the prompt should specify the user
 - If ambiguous, ask before proceeding
 
-**File naming convention:** All per-user files use the suffix `-{user}` where `{user}` is the lowercase first name (e.g., `nityesh`, `piyush`).
+**File naming convention:** All per-user files use the suffix `-{user}` where `{user}` is the lowercase first name (e.g., `alex`, `sam`).
 
 | File | Location | Purpose |
 |------|----------|---------|
@@ -102,7 +102,7 @@ Triage runs are orchestrated by a workflow, not freeform — verification is a p
 
 Invoke the Workflow tool with:
 - scriptPath: `${CLAUDE_PLUGIN_ROOT}/workflows/briefing-triage.js`
-- args: `{ "user": "<piyush|nityesh>", "skillRoot": "${CLAUDE_PLUGIN_ROOT}/skills/briefing", "dataDir": "${CLAUDE_PLUGIN_DATA}", "date": "<today, YYYY-MM-DD>" }`
+- args: `{ "user": "<user>", "skillRoot": "${CLAUDE_PLUGIN_ROOT}/skills/briefing", "dataDir": "${CLAUDE_PLUGIN_DATA}", "date": "<today, YYYY-MM-DD>", "notepad": "<absolute path of ~/brief-{user}.md>" }`
 
 The workflow: parse notepad → verify every item against its `verify:` predicate (one checker per item) → gather email/Slack/conversation-log intel in parallel → compose, deliver, reset the notepad, log. Items verified as resolved never reach the composer.
 
@@ -141,7 +141,7 @@ Each run starts with a header and logs every action:
 - **Carried forward** 3 open todos from previous brief
 - **Marked done** "Reply to vendor@example.com" — found sent reply in outbox
 - **Slack** — flagged 2 promises made in #engineering the user hasn't followed up on
-- **Delivered brief** to Slack DM (HTML format, archived to ~/briefs/nityesh/2026-03-19.md)
+- **Delivered brief** to Slack DM (HTML format, archived to ~/briefs/alex/2026-03-19.md)
 ```
 
 Log every action with: what you did, who/what it was about, and why (which rule triggered it or "judgment call"). This makes the system auditable and debuggable.

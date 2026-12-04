@@ -32,7 +32,7 @@ Any item that carries between briefs (Action Items, Pending Replies, Loose Ends)
   added: 2026-06-08
 
 - [ ] PR #933 (match-history import) — needs review
-  verify: gh pr view 933 --repo nityeshaga/curated_connections_2 — done when merged/closed, or reviewed by {user}
+  verify: gh pr view 933 --repo your-org/your-repo — done when merged/closed, or reviewed by {user}
   added: 2026-06-08
 ```
 
