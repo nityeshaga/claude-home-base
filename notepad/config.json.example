@@ -1,0 +1,10 @@
+{
+  "_readme": "Copy to config.json (next to notepad.py). 'people' lists who has a notepad; with no config file, any name is accepted by the command. The page needs the rest: slack_user_id says whose DM a tap opens a thread in, assistant_name is what the page calls your AI, slack_workspace is the subdomain in <workspace>.slack.com and turns threads into links. hooks_dir is optional: see 'Close hooks' in README.md.",
+  "people": {
+    "alice": { "slack_user_id": "U0AAAAAAA" },
+    "bob": { "slack_user_id": "U0BBBBBBB" }
+  },
+  "assistant_name": "Your AI",
+  "slack_workspace": "your-workspace",
+  "closed_ledger": "~/closed-items.md"
+}

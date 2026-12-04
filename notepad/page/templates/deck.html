@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E3B39">
+<title>{{ sentence }} {{ name }}'s notepad</title>
+<link rel="stylesheet" href="/static/deck.css?v={{ v }}">
+</head>
+<body data-person="{{ person }}">
+{#- The deck is drawn by deck.js from the data below. Without scripts, the plain list under it still works: every control is a form. -#}
+<div class="unit list" id="unit"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="application/json" id="data">{{ data|tojson }}</script>
+<script src="/static/deck.js?v={{ v }}" defer></script>
+
+<noscript>
+<main class="plain">
+  {%- if warning %}<p class="banner banner--warn" role="alert">{{ warning }}</p>{% endif %}
+  <p class="date">{{ today }}</p>
+  <h1>{{ sentence }}</h1>
+  {%- if sub %}<p class="sub">{{ sub }}</p>{% endif %}
+  {%- for c in plain %}
+  <article class="pc">
+    <h2>{{ 'Your note' if c.mine else c.name }}</h2>
+    <p class="meta">{{ {'new': 'Needs you', 'open': 'Read, still open', 'moving': 'In progress', 'someday': 'Someday'}[c.state] }}{% if c.age and not c.mine %}, waiting {{ c.age }}{% endif %}</p>
+    <p>{{ c.line }}</p>
+    {%- if c.standing %}<p class="meta">{% if c.standing.at %}{{ c.standing.at }}. {% endif %}{{ c.standing.text }}</p>{% endif %}
+    {%- if c.action %}<form method="post" action="/items/{{ c.id }}/act"><button class="go" type="submit">{{ c.action }}</button></form>{% endif %}
+    <form method="post" action="/items/{{ c.id }}/handled"><button type="submit">I handled it</button></form>
+    <form method="post" action="/items/{{ c.id }}/dismiss"><button type="submit">Dismiss</button></form>
+    <form method="post" action="/items/{{ c.id }}/act"><input name="text" type="text" aria-label="Tell {{ assistant }} what to do" placeholder="Or tell {{ assistant }} what to do"><button type="submit">Send</button></form>
+  </article>
+  {%- endfor %}
+  <form method="post" action="/{{ person }}/items"><input name="line" type="text" maxlength="500" aria-label="Add a note to your notepad" placeholder="Add a note to your notepad"><button type="submit">Add</button></form>
+</main>
+</noscript>
+</body>
+</html>
