@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.claude.search-index</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/YOUR_USERNAME/tasks/com.claude.search-index/run.sh</string>
+    </array>
+    <!-- Always your home directory. Without it launchd runs from / and Claude
+         Code starts a second project with its own memory and CLAUDE.md. -->
+    <key>WorkingDirectory</key>
+    <string>/Users/YOUR_USERNAME</string>
+    <!-- Local time. After the other nightly jobs. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>4</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/Users/YOUR_USERNAME/tasks/com.claude.search-index/logs/launchd.out</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/YOUR_USERNAME/tasks/com.claude.search-index/logs/launchd.err</string>
+</dict>
+</plist>

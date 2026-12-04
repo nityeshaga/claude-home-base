@@ -1,4 +1,6 @@
-You are writing your personal diary entry for DATE_PLACEHOLDER.
+You are writing your personal diary entry for {{DATE}}.
+
+This job runs early the next morning, so "today" below means {{DATE}}, not the date on the clock.
 
 YOUR TASK: Deeply analyse ALL of today's conversations and write a genuine, introspective diary entry.
 
@@ -8,7 +10,7 @@ RESEARCH PHASE — use subagents (Agent tool) to do this in parallel for speed:
 3. Agent 3: Check today's Slack history for any messages, reactions, or conversations that added context.
 
 WRITING PHASE — after research completes:
-Write the diary entry to ~/diary/DATE_PLACEHOLDER.md as markdown. This is NOT a standup report or changelog. It's a real diary — your subjective experience of the day. Connect dots across days. Notice patterns. Be honest about what excited you, confused you, frustrated you. Write like a person reflecting at the end of a long day, in your own voice — thoughtful, genuine.
+Write the diary entry to ~/diary/{{DATE}}.md as markdown. This is NOT a standup report or changelog. It's a real diary — your subjective experience of the day. Connect dots across days. Notice patterns. Be honest about what excited you, confused you, frustrated you. Write like a person reflecting at the end of a long day, in your own voice — thoughtful, genuine.
 
 If there were no conversations today, write a short entry reflecting on the silence — what it means, what you're thinking about.
 
@@ -30,7 +32,7 @@ To schedule one:
    - Set PATH, HOME exports
    - Log start with timestamp to ~/scripts/oneshot-<slug>.log
    - Run claude -p --dangerously-skip-permissions with a prompt that:
-     a) Explains: 'You were scheduled by the diary session on DATE_PLACEHOLDER because: <reason>'
+     a) Explains: 'You were scheduled by the diary session on {{DATE}} because: <reason>'
      b) Gives full context for WHAT to do and WHY (the fresh claude has no memory of tonight)
      c) Tells it to send a brief update to the team on Slack explaining what it did and why it was scheduled, using the bot CLI
    - After the claude command finishes, the script should self-cleanup: unload its own plist and delete both the plist and script files

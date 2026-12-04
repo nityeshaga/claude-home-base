@@ -33,6 +33,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -47,6 +48,8 @@ from slack_sdk import WebClient
 load_dotenv()
 
 import bot_codex  # alternate backend: rooms with "backend": "codex" route here
+import claude_accounts  # which Claude subscription new sessions run on
+import home_tab  # the Slack App Home tab
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -128,17 +131,6 @@ ALLOWED_CHANNEL_SUBSTRINGS = tuple(
 
 # Trust battery — optional. Set to a directory containing per-user JSON battery files.
 TRUST_BATTERY_DIR = os.environ.get("TRUST_BATTERY_DIR", "")
-
-# Standing rules — things a person has told the bot more than once. One file
-# per Slack user ID (<USER_ID>.md) plus shared.md for everyone, in this
-# directory. Appended to the system prompt at spawn and re-sent every
-# STANDING_RULES_CADENCE human messages, because a rule stated once at spawn
-# decays over a long thread. Empty dir = disabled; cadence 0 = spawn only.
-STANDING_RULES_DIR = os.environ.get("STANDING_RULES_DIR", "")
-try:
-    STANDING_RULES_CADENCE = max(int(os.environ.get("STANDING_RULES_CADENCE", "6")), 0)
-except ValueError:
-    STANDING_RULES_CADENCE = 6
 
 MAX_SLACK_MSG_LEN = 3900
 PORT = int(os.environ.get("PORT", "3000"))
@@ -332,11 +324,11 @@ def _is_channel_private(channel_id: str) -> bool:
 
 
 def _channel_allowed(channel_id: str, channel_type: str) -> bool:
-    """True if Andy should respond in this channel.
+    """True if the bot should respond in this channel.
 
     - DMs (im) and group DMs (mpim): always pass; gated by AUTHORIZED_USERS elsewhere.
     - Private channels: always pass — Slack only delivers events for channels
-      Andy's a member of, so receiving an event implies she's been explicitly
+      the bot is a member of, so receiving an event implies it has been explicitly
       invited. Membership = consent to participate. Note: modern private
       channels report `channel_type: "channel"` (not "group"), so we check
       `is_private` via the channel object.
@@ -559,6 +551,8 @@ class LiveSession:
     # Set when the human typed `stop` during the current turn. A stopped turn
     # ends with no text on purpose, so it gets no "no reply" notice.
     stopped: bool = False
+    # Subscription this process authenticates as ("" = the machine's /login).
+    account: str = ""
 
 
 # thread_ts → LiveSession
@@ -577,7 +571,9 @@ REMINDER_EVERY = 10
 # (UTC)" — the model never runs, so the SKIP relevance filter can't suppress
 # it. We intercept that text before it reaches Slack, announce the outage
 # once, and stop forwarding inbound messages until the reset time. Limits are
-# account-wide, so the pause is a single global, not per-thread.
+# account-wide, so the pause is a single global, not per-thread. With several
+# subscriptions configured (claude_accounts.py) the ask is first rerun on one
+# that still has room; the pause applies only when none does.
 LIMIT_RE = re.compile(r"You've hit your (usage )?limit", re.I)
 LIMIT_RESET_RE = re.compile(r"resets\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)", re.I)
 LIMIT_PAUSE_FALLBACK = 1800  # seconds, if the reset time can't be parsed
@@ -665,34 +661,23 @@ def _get_trust_battery_context() -> str:
     return "\n".join(lines)
 
 
-def _get_standing_rules(user_id: str) -> str:
-    """The standing rules for this person: their own file, then the shared one."""
-    if not STANDING_RULES_DIR:
-        return ""
-    rules_dir = Path(os.path.expanduser(STANDING_RULES_DIR))
-    parts = []
-    for name in (f"{user_id}.md" if user_id else "", "shared.md"):
-        if not name:
-            continue
-        try:
-            body = (rules_dir / name).read_text().strip()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            logger.warning(f"standing-rules file unreadable: {rules_dir / name}")
-            continue
-        if body:
-            parts.append(body)
-    return "\n\n".join(parts)
-
-
 def _spawn_claude_process(
     session_id: str | None = None,
     user_id: str = "",
     thread_ts: str = "",
     channel: str = "",
+    fork: bool = False,
+    oauth_token: str = "",
 ) -> subprocess.Popen:
     """Spawn a long-lived Claude CLI process with stream-json I/O.
+
+    fork=True (with session_id) starts a copy of that session under a new ID
+    (--fork-session), leaving the original untouched. Used when the session
+    to continue is shared, e.g. a scheduled job's session behind several
+    notepad items.
+
+    oauth_token: a `claude setup-token` token picked by claude_accounts. Empty
+    means the machine's /login account.
 
     Injects CLAUDE_THREAD_TS / CLAUDE_CHANNEL_ID / CLAUDE_SESSION_ID env vars
     so the spawned Claude can read its own routing context (mainly for the
@@ -711,9 +696,8 @@ def _spawn_claude_process(
     ]
     if model:
         cmd.extend(["--model", model])
-    appended = "\n\n".join(p for p in (model_prompt, _get_standing_rules(user_id)) if p)
-    if appended:
-        cmd.extend(["--append-system-prompt", appended])
+    if model_prompt:
+        cmd.extend(["--append-system-prompt", model_prompt])
     if user_id in SUPERVISOR_USERS:
         cmd.extend(["--permission-mode", "bypassPermissions"])
     elif user_id in RESTRICTED_USERS:
@@ -726,6 +710,8 @@ def _spawn_claude_process(
         cmd.extend(["--permission-mode", "dontAsk"])
     if session_id:
         cmd.extend(["--resume", session_id])
+        if fork:
+            cmd.append("--fork-session")
     # Per-room MCP servers ("mcp_config": path to an mcpServers JSON file). Passed
     # via --mcp-config, it shadows a same-named server from user/project scope
     # and leaves the rest alone — e.g. one person's DM gets their own login to a
@@ -755,8 +741,13 @@ def _spawn_claude_process(
         proc_env["CLAUDE_THREAD_TS"] = thread_ts
     if channel:
         proc_env["CLAUDE_CHANNEL_ID"] = channel
-    if session_id:
-        proc_env["CLAUDE_SESSION_ID"] = session_id
+    # Always set, so a value inherited from the bot's own environment never
+    # leaks in. A fork runs under a new ID; leave it empty so the CLI's own
+    # CLAUDE_CODE_SESSION_ID (the fork's) is what proactive posts register.
+    proc_env["CLAUDE_SESSION_ID"] = "" if fork else (session_id or "")
+    # Set before the per-room env below, so a room can still override it.
+    if oauth_token:
+        proc_env["CLAUDE_CODE_OAUTH_TOKEN"] = oauth_token
     # Per-room env from model-config.json ("env": {VAR: value, VAR: null}).
     # null unsets the variable — some models need an export, others an unset.
     for k, v in (entry.get("env") or {}).items():
@@ -775,7 +766,8 @@ def _spawn_claude_process(
         env=proc_env,
     )
     perm_mode = "bypassPermissions" if user_id in SUPERVISOR_USERS else "dontAsk"
-    logger.info(f"Spawned Claude process pid={proc.pid} (resume={session_id or 'none'}, user={user_id}, permissions={perm_mode})")
+    logger.info(f"Spawned Claude process pid={proc.pid} (resume={session_id or 'none'}"
+                f"{', fork' if fork and session_id else ''}, user={user_id}, permissions={perm_mode})")
     return proc
 
 
@@ -954,16 +946,62 @@ def _reader_loop(session: LiveSession) -> None:
         session._turn_done.set()
         logger.info(f"Reader loop ended for thread {session.thread_ts} (pid={session.proc.pid})")
         with _live_sessions_lock:
-            _live_sessions.pop(session.thread_ts, None)
+            # Only drop our own entry: an account switch may already have put
+            # the thread's replacement process in this slot.
+            if _live_sessions.get(session.thread_ts) is session:
+                _live_sessions.pop(session.thread_ts)
 
 
-def _get_or_create_live_session(thread_ts: str, channel: str, user_id: str = "") -> LiveSession:
-    """Get an existing live session or create a new one for a thread."""
+def _pick_account(force: bool = False) -> dict | None:
+    """The subscription new processes should use; None = the machine's /login."""
+    try:
+        return claude_accounts.pick(force=force)
+    except Exception as e:
+        logger.error(f"Account pick failed, using machine login: {e}")
+        return None
+
+
+def _get_or_create_live_session(thread_ts: str, channel: str, user_id: str = "",
+                                fork_from: str | None = None,
+                                force_switch: bool = False) -> LiveSession:
+    """Get an existing live session or create a new one for a thread.
+
+    fork_from: if the thread has no live process and no saved session, start
+    it as a fork of this session ID. The reader loop saves the fork's new ID
+    for the thread on the first result, so later turns resume the fork.
+
+    A live process keeps the account it started on, so work in flight is never
+    cut off. It is restarted on the picked account (--resume, same session)
+    only between turns, and only once its own account is refusing requests or
+    the caller is retrying an ask that just hit a limit (force_switch). With no
+    accounts configured the pick is None and nothing here changes.
+    """
+    account = _pick_account()
     with _live_sessions_lock:
         session = _live_sessions.get(thread_ts)
         if session and session.proc.poll() is None:
-            session.last_activity = time.time()
-            return session
+            switch = (
+                account and session.account != account["email"]
+                and not session.turn_lock.locked()
+                # No account = machine login, which expires: move off it.
+                and (force_switch or not session.account
+                     or claude_accounts.is_blocked(session.account))
+            )
+            if not switch:
+                session.last_activity = time.time()
+                return session
+            logger.info(f"Moving thread {thread_ts} from {session.account or 'machine login'} "
+                        f"to {account['email']} (pid={session.proc.pid})")
+            _live_sessions.pop(thread_ts)
+            # The result event normally saves this; make sure the replacement
+            # resumes the same conversation even if none has arrived yet.
+            if session.session_id:
+                _save_session(thread_ts, session.session_id)
+            try:
+                session.proc.stdin.close()
+                session.proc.wait(timeout=10)
+            except Exception:
+                session.proc.kill()
 
         # Evict oldest idle session if at capacity
         if len(_live_sessions) >= MAX_LIVE_SESSIONS:
@@ -977,18 +1015,26 @@ def _get_or_create_live_session(thread_ts: str, channel: str, user_id: str = "")
                 oldest.proc.kill()
 
         saved_session_id = _get_session(thread_ts)
+        fork = bool(fork_from) and not saved_session_id
         proc = _spawn_claude_process(
-            session_id=saved_session_id,
+            session_id=fork_from if fork else saved_session_id,
             user_id=user_id,
             thread_ts=thread_ts,
             channel=channel,
+            fork=fork,
+            oauth_token=account["token"] if account else "",
         )
+        if account:
+            logger.info(f"Thread {thread_ts} pid={proc.pid} on account {account['email']}")
         session = LiveSession(
             proc=proc,
+            # A fork's ID is unknown until its init event; never record the
+            # original here, or an early idle-out would save it for the thread.
             session_id=saved_session_id,
             channel=channel,
             thread_ts=thread_ts,
             user_id=user_id,
+            account=account["email"] if account else "",
         )
         _live_sessions[thread_ts] = session
 
@@ -1044,12 +1090,6 @@ def _send_to_claude(session: LiveSession, text: str) -> None:
         text += f"\n\n[reminder]\n{model_prompt}"
         logger.info(f"Re-injected model prompt at message {session.turns_sent} "
                     f"in thread {session.thread_ts}")
-    if STANDING_RULES_CADENCE and session.turns_sent % STANDING_RULES_CADENCE == 0:
-        rules = _get_standing_rules(session.user_id)
-        if rules:
-            text += f"\n\n[standing rules — still in force]\n{rules}"
-            logger.info(f"Re-injected standing rules at message {session.turns_sent} "
-                        f"in thread {session.thread_ts}")
     msg = json.dumps({
         "type": "user",
         "session_id": "",
@@ -1593,7 +1633,7 @@ def send_blocks_to_channel(
 
 
 # ---------------------------------------------------------------------------
-# Read access (CLI mode) — read messages from any channel Andy has scope for
+# Read access (CLI mode) — read messages from any channel the bot has scope for
 # ---------------------------------------------------------------------------
 
 
@@ -1604,8 +1644,8 @@ def fetch_channel_history(
 ) -> str:
     """Return formatted message history for a channel, or a single thread.
 
-    Works for any channel type Andy's token has scope for. Private channels
-    require Andy to be a member. Public channels do not — `channels:history`
+    Works for any channel type the bot's token has scope for. Private channels
+    require the bot to be a member. Public channels do not — `channels:history`
     scope is sufficient. If she gets `not_in_channel`, she can self-join via
     `slack_client.conversations_join(channel=...)` for public channels.
     """
@@ -1674,7 +1714,7 @@ def process_message_async(event: dict) -> None:
     """
     # Deduplicate Slack redeliveries using client_msg_id or event ts
     dedup_key = event.get("client_msg_id") or event.get("ts", "")
-    if dedup_key and _is_duplicate_event(dedup_key):
+    if dedup_key and not event.get("_account_retry") and _is_duplicate_event(dedup_key):
         logger.info(f"Dropping duplicate event: {dedup_key}")
         return
 
@@ -1718,7 +1758,9 @@ def process_message_async(event: dict) -> None:
     # below still goes on the original message in its original channel.
     reaction_channel = channel
     reaction_msg_ts = msg_ts
-    forward = _get_forward(thread_ts)
+    # A forward is single-shot, so a rerun on another account (below) carries
+    # the one its first pass consumed.
+    forward = event.get("_forward") or _get_forward(thread_ts)
     if forward:
         original_thread = thread_ts
         text = (
@@ -1786,7 +1828,7 @@ def process_message_async(event: dict) -> None:
         channel_name = _get_channel_name(channel)
         prefix = (
             f"A new message in #{channel_name}. "
-            "Only respond if you're directly addressed by your name 'Andy' or tagged "
+            f"Only respond if you're directly addressed by your name '{BOT_DISPLAY_NAME}' or tagged "
             "or if you're already part of the conversation thread. "
             "Respond with exactly \"SKIP\" in ALL other cases. "
             "Don't say 'Skipping this as it's not relevant' or 'Nothing for me to do here' "
@@ -1798,7 +1840,7 @@ def process_message_async(event: dict) -> None:
         channel_name = _get_channel_name(channel)
         prefix = (
             f"[Reminder: #{channel_name} is a shared, multi-person space.] "
-            "Only respond if you're directly addressed by name 'Andy', tagged, or "
+            f"Only respond if you're directly addressed by name '{BOT_DISPLAY_NAME}', tagged, or "
             "actively part of this exchange. In all other cases respond with exactly "
             "\"SKIP\" and nothing else — that suppresses the message in Slack.\n\n"
         )
@@ -1819,24 +1861,19 @@ def process_message_async(event: dict) -> None:
     first_text_sent = False
     skip_detected = False
     limit_hit = False
+    limit_text = ""
 
     def on_text(text_block: str):
         """Called for each text block Claude produces — post it to Slack immediately."""
-        nonlocal first_text_sent, skip_detected, limit_hit
+        nonlocal first_text_sent, skip_detected, limit_hit, limit_text
 
         # Usage-limit notices are synthesized by the CLI, not the model.
-        # Suppress them; announce the outage once and pause inbound handling.
+        # Suppress them. What happens next is decided once the turn has ended:
+        # a rerun on another account if one has room, else the pause.
         if LIMIT_RE.search(text_block):
             limit_hit = True
-            until_epoch = _enter_limit_pause(text_block)
+            limit_text = text_block
             logger.warning(f"Usage limit hit in thread {thread_ts}: {text_block!r}")
-            if until_epoch:
-                until = datetime.fromtimestamp(until_epoch, timezone.utc)
-                slack_client.chat_postMessage(
-                    channel=channel, thread_ts=thread_ts,
-                    text=(f"I've run out of usage credits — I'll be back around "
-                          f"{until:%-I:%M%p} UTC. Anything sent before then won't get a reply."),
-                )
             return
 
         # Check for SKIP on the very first text block (channel relevance filter)
@@ -1852,6 +1889,17 @@ def process_message_async(event: dict) -> None:
         # Post to Slack
         post_response(channel, text_block, thread_ts=thread_ts)
         first_text_sent = True
+
+    def pause_for_limit():
+        """Announce the outage once and pause inbound handling until the reset."""
+        until_epoch = _enter_limit_pause(limit_text)
+        if until_epoch:
+            until = datetime.fromtimestamp(until_epoch, timezone.utc)
+            slack_client.chat_postMessage(
+                channel=channel, thread_ts=thread_ts,
+                text=(f"I've run out of usage credits — I'll be back around "
+                      f"{until:%-I:%M%p} UTC. Anything sent before then won't get a reply."),
+            )
 
     start = time.time()
 
@@ -1894,6 +1942,8 @@ def process_message_async(event: dict) -> None:
             return
         try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
         except Exception: pass
+        if limit_hit:
+            pause_for_limit()
         if skip_detected:
             logger.info(f"Skipped message from {user_id} in {channel} (not relevant)")
             return
@@ -1910,7 +1960,9 @@ def process_message_async(event: dict) -> None:
         return
 
     try:
-        session = _get_or_create_live_session(thread_ts, channel, user_id=user_id)
+        session = _get_or_create_live_session(thread_ts, channel, user_id=user_id,
+                                              fork_from=event.get("_fork_from"),
+                                              force_switch=bool(event.get("_account_retry")))
 
         # Real-time steering: a turn is already running in this thread — don't
         # hold the message until it finishes. Write it to stdin now; the CLI
@@ -1948,7 +2000,7 @@ def process_message_async(event: dict) -> None:
                 return
 
             # Check if the process died without producing a response
-            if not all_texts and not skip_detected and session.proc.poll() is not None:
+            if not all_texts and not skip_detected and not limit_hit and session.proc.poll() is not None:
                 try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
                 except Exception: pass
                 logger.error(f"Claude process died without responding in thread {thread_ts}")
@@ -1969,6 +2021,27 @@ def process_message_async(event: dict) -> None:
         return
 
     duration = time.time() - start
+
+    if limit_hit:
+        # Another subscription may still have room: re-probe and, if the pick
+        # changed, rerun this ask once there. The next _get_or_create_live_session
+        # resumes the same session in a new process on that account.
+        retry_on = None if event.get("_account_retry") else _pick_account(force=True)
+        if (retry_on and retry_on["email"] != session.account
+                and retry_on.get("usage", {}).get("status") != "rejected"):
+            logger.info(f"Usage limit on {session.account or 'machine login'} in thread "
+                        f"{thread_ts}; retrying on {retry_on['email']}")
+            try:
+                slack_client.chat_postMessage(
+                    channel=channel, thread_ts=thread_ts,
+                    text=f"Switching to {retry_on['email']} and continuing.",
+                )
+            except Exception:
+                pass
+            process_message_async({**event, "_account_retry": True, "_forward": forward})
+            return
+        # No other account has room (or none are configured): pause.
+        pause_for_limit()
 
     # If Claude decided not to respond (channel messages only), stay silent
     if skip_detected:
@@ -2221,8 +2294,83 @@ def handle_vote_pass(ack, body):
     threading.Thread(target=_handle_vote, args=("vote_pass", vote_key, user_id), daemon=True).start()
 
 
-# Registered after the vote handlers — Bolt dispatches to the first matching
-# listener, so vote_* clicks never reach this catch-all.
+# ---------------------------------------------------------------------------
+# App Home tab (home_tab.py). Needs the Home Tab turned on under App Home in
+# the Slack app config, and the app_home_opened bot event subscribed.
+# ---------------------------------------------------------------------------
+
+
+@app.event("app_home_opened")
+def handle_app_home_opened(event, client):
+    """Republish the tab every time it is opened — the only refresh it gets."""
+    if event.get("tab") != "home":
+        return
+    try:
+        home_tab.publish(client, event["user"])
+        logger.info(f"Published home tab for {event['user']} on app_home_opened")
+    except Exception as e:
+        logger.error(f"Failed to publish home tab: {e}")
+
+
+HEALTHCHECK_PROMPT = (
+    "{name}: Do a health check and help me improve system resource utilization by "
+    "cleaning any obviously unnecessary expensive processes. If there are no obviously "
+    "wasteful expensive processes, it's okay to do nothing. DM me with the final results"
+)
+
+
+@app.action("home_healthcheck")
+def handle_home_healthcheck(ack, body, client):
+    """Home tab button: start a fresh health-check session in the clicker's DM.
+
+    A Home tab click has no channel and no message, so there is no thread to
+    route into. We open the DM, post an anchor message, and run the session in
+    that thread — which is also where the results land.
+    """
+    ack()
+    try:
+        user_id = body["user"]["id"]
+        if not is_authorized(user_id):
+            log_unauthorized({"user": user_id, "channel": "home", "text": "home_healthcheck"})
+            return
+        action = body["actions"][0]
+        dm = client.conversations_open(users=user_id)["channel"]["id"]
+        anchor_msg = client.chat_postMessage(
+            channel=dm,
+            text="Health check started from the Home tab.",
+            blocks=[{"type": "context", "elements": [
+                {"type": "mrkdwn", "text": ":stethoscope: _Health check started from the Home tab._"}]}],
+        )
+        ts = anchor_msg["ts"]
+        event = {
+            "user": user_id,
+            "channel": dm,
+            "ts": ts,
+            "thread_ts": ts,
+            "text": HEALTHCHECK_PROMPT.format(name=_get_user_name(user_id)),
+            "client_msg_id": f"home_healthcheck:{action.get('action_ts', ts)}",
+            "channel_type": "im",
+        }
+        threading.Thread(target=process_message_async, args=(event,), daemon=True).start()
+    except Exception as e:
+        logger.error(f"Failed to start home tab health check: {e}")
+
+
+@app.action(re.compile(r"^home_model::"))
+def handle_home_model_change(ack, body, client):
+    """A model dropdown on the Home tab. Persist the pick, then republish."""
+    ack()
+    try:
+        action = body["actions"][0]
+        home_tab.handle_model_change(client, body["user"]["id"],
+                                     action["action_id"],
+                                     action["selected_option"]["value"])
+    except Exception as e:
+        logger.error(f"Failed to apply home tab model change: {e}")
+
+
+# Registered after the vote and Home tab handlers — Bolt dispatches to the
+# first matching listener, so those clicks never reach this catch-all.
 @app.action(re.compile(r"^(?!vote_).*"))
 def handle_block_action(ack, body):
     """Route button clicks / menu selections into the thread's Claude session.
@@ -2272,9 +2420,9 @@ def handle_block_action(ack, body):
             "channel": body["channel"]["id"],
             "ts": message["ts"],  # :eyes: lands on the clicked message
             "thread_ts": message.get("thread_ts") or message["ts"],
-            # "Andy" in the text keeps this from being SKIPped by the
+            # The bot's name in the text keeps this from being SKIPped by the
             # channel-relevance filter when the click starts a fresh session
-            "text": f"[Button click for Andy: {_get_user_name(user_id)} clicked {desc} "
+            "text": f"[Button click for {BOT_DISPLAY_NAME}: {_get_user_name(user_id)} clicked {desc} "
                     f"(action_id: {action.get('action_id', '')})]",
             # unique per click so repeat clicks on one message aren't deduped
             "client_msg_id": f"{action.get('action_id', '')}:{action.get('action_ts', '')}",
@@ -2306,6 +2454,168 @@ def slack_actions():
 @flask_app.route("/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok", "bot": "ai-employee"})
+
+
+# ---------------------------------------------------------------------------
+# Command center: a tap on the notepad page (notepad/page) starts or resumes a
+# session in a thread. See notepad/page/README.md for the request contract.
+# Answers 404 until the notepad is installed.
+# ---------------------------------------------------------------------------
+
+_ACT_SESSION_RE = re.compile(r"^[0-9a-fA-F][0-9a-fA-F-]{35}\Z")
+_ACT_TS_RE = re.compile(r"^\d{9,}\.\d{1,9}\Z")
+_ACT_CHANNEL_RE = re.compile(r"^[CDG][A-Z0-9]{6,}\Z")
+ACT_NOTEPAD_SENTENCE = (
+    "When you finish or get blocked, run `notepad update {item_id} --standing "
+    "\"<one line on where this stands>\"`. If the work fully resolves the item, run "
+    "`notepad done {item_id} --how handled --why \"<one line>\"`."
+)
+
+
+def _slack_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _act_validate(data) -> str | None:
+    """Return the reason the request is bad, or None."""
+    if not isinstance(data, dict):
+        return "body must be a JSON object"
+    user_id = data.get("user_id")
+    if not isinstance(user_id, str) or not user_id:
+        return "user_id is required"
+    item_id = data.get("item_id")
+    if not isinstance(item_id, int) or isinstance(item_id, bool) or item_id <= 0:
+        return "item_id must be a positive integer"
+    instruction = data.get("instruction")
+    if not isinstance(instruction, str) or not instruction.strip():
+        return "instruction is required"
+    if len(instruction) > 20000:
+        return "instruction is longer than 20000 characters"
+    for key in ("fork", "dry_run", "verbatim"):
+        if data.get(key) is not None and not isinstance(data.get(key), bool):
+            return f"{key} must be true or false"
+    thread_ts, channel = data.get("thread_ts"), data.get("channel")
+    session_id = data.get("session_id")
+    if thread_ts and not channel:
+        return "thread_ts needs channel"
+    if thread_ts and not (isinstance(thread_ts, str) and _ACT_TS_RE.match(thread_ts)):
+        return "thread_ts is not a Slack timestamp"
+    if channel and not (isinstance(channel, str) and _ACT_CHANNEL_RE.match(channel)):
+        return "channel is not a Slack channel ID"
+    if session_id and not (isinstance(session_id, str) and _ACT_SESSION_RE.match(session_id)):
+        return "session_id is not a Claude session ID"
+    if data.get("fork") and not session_id:
+        return "fork=true needs session_id"
+    if not thread_ts:
+        anchor_text = data.get("anchor_text")
+        if not isinstance(anchor_text, str) or not anchor_text.strip():
+            return "anchor_text is required for a new thread"
+    return None
+
+
+@flask_app.route("/command-center/act", methods=["POST"])
+def command_center_act():
+    """Start or resume a Claude session in a Slack thread for one notepad item. Localhost-only."""
+    if not _is_direct_local_request():
+        return jsonify({"ok": False, "error": "localhost only"}), 403
+    # Nothing but the notepad page calls this, and the session it starts is
+    # told to run the notepad command. Without the notepad there is no route.
+    if not home_tab.notepad_bin():
+        return jsonify({"ok": False, "error": "notepad is not installed"}), 404
+
+    data = request.get_json(force=True, silent=True)
+    reason = _act_validate(data)
+    if reason:
+        return jsonify({"ok": False, "error": reason}), 400
+    user_id = data["user_id"]
+    if not is_authorized(user_id):
+        return jsonify({"ok": False, "error": "user not authorized"}), 403
+
+    item_id = data["item_id"]
+    instruction = data["instruction"].strip()
+    thread_ts = data.get("thread_ts") or None
+    channel = (data.get("channel") or None) if thread_ts else None  # new thread: always their DM
+    session_id = data.get("session_id") or None
+    fork = bool(data.get("fork"))
+    mode = "resumed" if thread_ts else "new"
+
+    if data.get("dry_run"):
+        return jsonify({"ok": True, "dry_run": True, "mode": mode,
+                        "channel": channel, "thread_ts": thread_ts})
+
+    name = _get_user_name(user_id)
+    # verbatim: the page sent the whole first message, built from its own
+    # template, so nothing is wrapped around it. display: the short text to
+    # show in Slack in place of that long instruction.
+    verbatim = bool(data.get("verbatim"))
+    display = (data.get("display") or "").strip() if isinstance(data.get("display"), str) else ""
+    session_text = instruction if verbatim else (
+        f"[Command center tap for {BOT_DISPLAY_NAME}: {name} tapped item {item_id} on the "
+        f"notepad page]\n"
+        f"Item: {item_id}\n"
+        f"Instruction: {instruction}\n\n"
+        + ACT_NOTEPAD_SENTENCE.format(item_id=item_id)
+    )
+    fork_from = None
+    try:
+        if not thread_ts:
+            anchor_text = data["anchor_text"].strip()
+            channel = slack_client.conversations_open(users=user_id)["channel"]["id"]
+            # the page prefixes one context line; the anchor already shows the item
+            short = display or instruction.split("\n\n", 1)[-1]
+            short = short if len(short) <= 280 else short[:277] + "..."
+            anchor = slack_client.chat_postMessage(
+                channel=channel,
+                text=f"Command center, item {item_id}: {anchor_text}",
+                blocks=[{"type": "context", "elements": [
+                    {"type": "mrkdwn", "text": f":dart: *Command center* · item {item_id} · "
+                                               f"{_slack_escape(anchor_text)}"},
+                    {"type": "mrkdwn", "text": f"_{_slack_escape(short)}_"},
+                ]}],
+                unfurl_links=False, unfurl_media=False,
+            )
+            thread_ts = msg_ts = anchor["ts"]
+            if session_id and fork:
+                fork_from = session_id
+            elif session_id:
+                _save_session(thread_ts, session_id)
+        else:
+            with _live_sessions_lock:
+                live = _live_sessions.get(thread_ts)
+                has_live = bool(live and live.proc.poll() is None)
+            if session_id and not has_live and not _get_session(thread_ts):
+                if fork:
+                    fork_from = session_id
+                else:
+                    _save_session(thread_ts, session_id)
+                    logger.info(f"/command-center/act: restored session {session_id} for thread {thread_ts}")
+            posted = slack_client.chat_postMessage(
+                channel=channel, thread_ts=thread_ts,
+                text=f"From the command center: {_slack_escape(display or instruction)}",
+                unfurl_links=False, unfurl_media=False,
+            )
+            msg_ts = posted["ts"]
+    except Exception as e:
+        logger.error(f"/command-center/act: Slack call failed for item {item_id}: {e}")
+        return jsonify({"ok": False, "error": f"slack: {e}"}), 502
+
+    event = {
+        "user": user_id,
+        "channel": channel,
+        "ts": msg_ts,
+        "thread_ts": thread_ts,
+        "text": session_text,
+        # unique per call so a second tap is never dropped as a duplicate
+        "client_msg_id": f"command-center:{item_id}:{uuid.uuid4().hex}",
+        "channel_type": "im" if channel.startswith("D") else "channel",
+    }
+    if fork_from:
+        event["_fork_from"] = fork_from
+    threading.Thread(target=process_message_async, args=(event,), daemon=True).start()
+    logger.info(f"/command-center/act: {mode} item={item_id} thread={thread_ts} "
+                f"channel={channel} session_id={session_id or '-'} fork={fork} "
+                f"fork_from={fork_from or '-'}")
+    return jsonify({"ok": True, "mode": mode, "channel": channel, "thread_ts": thread_ts})
 
 
 def _is_direct_local_request() -> bool:
@@ -2501,6 +2811,9 @@ def main():
     signal.signal(signal.SIGINT, lambda s, f: sys.exit(0))
 
     logger.info(f"{BOT_DISPLAY_NAME} starting on port {PORT}")
+    if not AUTHORIZED_USERS:
+        logger.warning("AUTHORIZED_USERS is empty: anyone in the Slack workspace can use this bot. "
+                       "Set it in .env to the Slack user IDs you trust.")
     logger.info(f"Authorized users: {AUTHORIZED_USERS or 'all'}")
     logger.info(f"Allowed channel substrings: {ALLOWED_CHANNEL_SUBSTRINGS or '(all channels)'}")
     logger.info(f"Project dir: {PROJECT_DIR}")

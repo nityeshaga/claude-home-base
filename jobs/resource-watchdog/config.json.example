@@ -1,0 +1,21 @@
+{
+  "_readme": "Copy to config.json. Every key is optional. Safe to use as copied: alerts go to the log and the optional checks are off. Fill in a key to turn its check on; README.md shows the shape of each.",
+
+  "alert_user_ids": [],
+  "bot_python": "~/claude-home-base/venv/bin/python",
+  "bot_script": "~/claude-home-base/bot.py",
+
+  "label_prefixes": ["com.claude."],
+  "always_on_labels": [],
+  "ports": {},
+  "heartbeats": {},
+
+  "chrome_profile_marker": "",
+  "cdp_port": 9222,
+
+  "tmp_dir": "",
+  "tmp_max_days": 7,
+
+  "session_log_dir": "",
+  "state_dir": "~/.claude-home-base"
+}

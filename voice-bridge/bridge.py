@@ -51,6 +51,7 @@ SLACK = WebClient(token=os.environ["SLACK_BOT_TOKEN"])
 CLAUDE = os.path.expanduser(os.environ.get("CLAUDE_BIN") or shutil.which("claude") or str(HOME / ".local" / "bin" / "claude"))
 CLAUDE_MODEL = os.environ.get("VOICE_CLAUDE_MODEL", "claude-opus-5-5")
 CLAUDE_EFFORT = os.environ.get("VOICE_CLAUDE_EFFORT", "low")
+LIVE_MODEL = os.environ.get("VOICE_LIVE_MODEL", "gpt-live-1.1")  # set gpt-live-1 to roll back
 LIVE_URI = "wss://api.openai.com/v1/live/sessions"
 LIVE_VOICE = os.environ.get("VOICE_LIVE_VOICE", "stone")
 VOICES = ["marin","quartz","ripple","vesper","willow","stone","gleam","meridian","bossa","tempo","beacon","delta","cinder"]
@@ -166,6 +167,21 @@ class ClaudeProc:
     turn_done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+def _pick_account() -> dict | None:
+    """The Claude subscription this call runs on, from the bot's claude_accounts.py.
+
+    None (the machine's own login) when the module or its accounts.json is absent.
+    """
+    try:
+        if str(BOT_DIR) not in sys.path:
+            sys.path.insert(0, str(BOT_DIR))
+        import claude_accounts
+        return claude_accounts.pick()
+    except Exception as e:
+        log.warning("account pick failed, using machine login: %s", e)
+        return None
+
+
 async def spawn_claude(session_id: str | None, system_prompt: str,
                        channel_id: str, thread_ts: str) -> ClaudeProc:
     cmd = [
@@ -185,13 +201,17 @@ async def spawn_claude(session_id: str | None, system_prompt: str,
            "CLAUDE_CHANNEL_ID": channel_id,
            "CLAUDE_SESSION_ID": session_id or "",
            "VOICE_CALL": "1"}
+    account = await asyncio.to_thread(_pick_account)
+    if account:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = account["token"]
     stderr = open(HERE / "logs" / f"claude-{thread_ts}.stderr", "a")
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=stderr, cwd=str(HOME), env=env,
         limit=256 * 1024 * 1024)  # stream-json lines can carry whole images; default 64 KB crashed the reader
-    log.info("spawned claude pid=%s resume=%s model=%s effort=%s",
-             proc.pid, session_id, CLAUDE_MODEL, CLAUDE_EFFORT)
+    log.info("spawned claude pid=%s resume=%s model=%s effort=%s account=%s",
+             proc.pid, session_id, CLAUDE_MODEL, CLAUDE_EFFORT,
+             account["email"] if account else "machine login")
     return ClaudeProc(proc=proc, session_id=session_id)
 
 
@@ -310,7 +330,7 @@ class Call:
         common = dict(date=now.strftime("%A %d %B %Y"), time=now.strftime("%H:%M"),
                       caller_name=self.caller, thread_link=self.thread_link(), agent_name=AGENT_NAME)
         return {
-            "model": "gpt-live-1",
+            "model": LIVE_MODEL,
             "instructions": fill(self.prompts["live-instructions"], **common),
             "audio": {"format": {"type": "audio/pcm", "rate": 24000},
                       "output": {"voice": self.voice}},
@@ -354,8 +374,8 @@ class Call:
                     d = ev.get("delegation", {})
                     asyncio.create_task(self.on_delegation(d.get("id"), ev.get("offset_ms")))
                 elif t == "session.started":
-                    log.info("live session %s", ev["session"]["id"])
-                    self.rec("live_session", id=ev["session"]["id"])
+                    log.info("live session %s model=%s", ev["session"]["id"], ev["session"].get("model"))
+                    self.rec("live_session", id=ev["session"]["id"], model=ev["session"].get("model", LIVE_MODEL))
                     await self.to_browser({"type": "status", "text": "connected"})
                     await self.greet_browser()
                 elif t == "session.usage.updated":
