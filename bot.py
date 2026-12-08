@@ -20,6 +20,7 @@ Also supports proactive messaging and read access via CLI:
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import logging
 import logging.handlers
@@ -47,7 +48,14 @@ from slack_sdk import WebClient
 # Load .env before bot_codex: it reads CODEX_HOME / CODEX_MODEL at import time.
 load_dotenv()
 
+try:
+    import raindrop.analytics as raindrop  # observability; optional, see _raindrop_init
+except ImportError:  # pragma: no cover
+    raindrop = None
+
 import bot_codex  # alternate backend: rooms with "backend": "codex" route here
+import bot_grok   # alternate backend: rooms whose model is grok-* route here
+import bot_opencode  # alternate backend: provider/model ids (open-weight via OpenRouter)
 import claude_accounts  # which Claude subscription new sessions run on
 import home_tab  # the Slack App Home tab
 
@@ -132,6 +140,12 @@ ALLOWED_CHANNEL_SUBSTRINGS = tuple(
 # Trust battery — optional. Set to a directory containing per-user JSON battery files.
 TRUST_BATTERY_DIR = os.environ.get("TRUST_BATTERY_DIR", "")
 
+# Raindrop observability (app.raindrop.ai): one event per Slack turn, whichever
+# engine served it. No key → tracking is silently off. The project slug keeps
+# the bot's traffic apart from the eval runners' (see bench/raindrop.py there).
+RAINDROP_WRITE_KEY = os.environ.get("RAINDROP_WRITE_KEY", "")
+RAINDROP_PROJECT_ID = os.environ.get("RAINDROP_PROJECT_ID", "bill-slack")
+
 MAX_SLACK_MSG_LEN = 3900
 PORT = int(os.environ.get("PORT", "3000"))
 
@@ -184,6 +198,20 @@ def _is_codex_model(model: str) -> bool:
     return bool(model) and model.lower().startswith(_CODEX_MODEL_PREFIXES)
 
 
+# Same idea for xAI: a grok-* model routes the room through bot_grok.
+_GROK_MODEL_PREFIXES = ("grok",)
+
+
+def _is_grok_model(model: str) -> bool:
+    return bool(model) and model.lower().startswith(_GROK_MODEL_PREFIXES)
+
+
+def _is_opencode_model(model: str) -> bool:
+    """opencode addresses models as provider/model (openrouter/deepseek/...);
+    no other backend's ids contain a slash."""
+    return bool(model) and "/" in model
+
+
 def _effective_model(cfg: dict, entry: dict) -> str:
     """The model a room actually gets: its own, else the config's default_model,
     else "" — meaning the CLI default from ~/.claude/settings.json."""
@@ -191,19 +219,31 @@ def _effective_model(cfg: dict, entry: dict) -> str:
 
 
 def resolve_backend(channel_id: str, user_id: str) -> str:
-    """Which engine drives this room — "claude" (default) or "codex".
+    """Which engine drives this room — "claude" (default), "codex", or "grok".
 
     An explicit `"backend"` in the room's model-config entry wins; otherwise the
-    engine is inferred from the model in play (a gpt-*/o* model → codex). That
-    way the single model dropdown on the /models page switches engines too, with
-    no second control to keep in sync.
+    engine is inferred from the model in play (a gpt-*/o* model → codex, a
+    grok-* model → grok). That way the single model dropdown on the /models
+    page switches engines too, with no second control to keep in sync.
     """
     cfg = _load_model_config()
     entry = _resolve_entry(channel_id, user_id)
     explicit = entry.get("backend")
     if explicit:
         return explicit.lower()
-    return "codex" if _is_codex_model(_effective_model(cfg, entry)) else "claude"
+    model = _effective_model(cfg, entry)
+    if _is_opencode_model(model):
+        return "opencode"
+    if _is_codex_model(model):
+        return "codex"
+    if _is_grok_model(model):
+        return "grok"
+    return "claude"
+
+
+def _permission_mode_for(user_id: str) -> str:
+    """The CLI permission mode a user gets — shared by every backend."""
+    return "bypassPermissions" if user_id in SUPERVISOR_USERS else "dontAsk"
 
 
 def resolve_model_settings(channel_id: str, user_id: str) -> tuple[str, str, str]:
@@ -249,6 +289,9 @@ VOTES_FILE = Path(__file__).parent / "votes.json"
 # duplicate handling of @mentions. Find it in your Slack app settings or
 # by calling auth.test.
 BOT_USER_ID = os.environ.get("BOT_USER_ID", "")
+# The name people use to address this bot in chat — the SKIP relevance filter
+# tells the model to answer only when this name (or a tag) appears.
+BOT_NAME = os.environ.get("BOT_NAME", "Bill")
 
 # Display name for the bot (used in thread context formatting)
 BOT_DISPLAY_NAME = os.environ.get("BOT_DISPLAY_NAME", "Your AI Employee")
@@ -334,11 +377,19 @@ def _channel_allowed(channel_id: str, channel_type: str) -> bool:
       `is_private` via the channel object.
     - Public channels: must contain at least one of ALLOWED_CHANNEL_SUBSTRINGS
       in the name (case-insensitive). Empty list = all pass.
+    - model-config.json overrides (read fresh, no restart needed): a channel
+      entry with "blocked": true is never answered, public or private; a
+      top-level "public_channels": false silences every public channel.
     """
     if channel_type in ("im", "mpim", "group"):
         return True
+    cfg = _load_model_config()
+    if cfg.get("channels", {}).get(channel_id, {}).get("blocked"):
+        return False  # explicit per-channel block in model-config.json
     if _is_channel_private(channel_id):
         return True
+    if cfg.get("public_channels", True) is False:
+        return False  # model-config.json: "public_channels": false → no public rooms at all
     if not ALLOWED_CHANNEL_SUBSTRINGS:
         return True
     name = _get_channel_name(channel_id).lower()
@@ -566,7 +617,7 @@ _live_sessions_lock = threading.Lock()
 _thread_msg_counts: dict[str, int] = {}
 REMINDER_EVERY = 10
 
-# Usage-limit pause: when the account is out of usage, the Claude CLI itself
+# Usage-limit notices: when the account is out of usage, the Claude CLI itself
 # synthesizes an assistant message like "You've hit your limit · resets 4pm
 # (UTC)" — the model never runs, so the SKIP relevance filter can't suppress
 # it. We intercept that text before it reaches Slack, announce the outage
@@ -574,7 +625,9 @@ REMINDER_EVERY = 10
 # account-wide, so the pause is a single global, not per-thread. With several
 # subscriptions configured (claude_accounts.py) the ask is first rerun on one
 # that still has room; the pause applies only when none does.
-LIMIT_RE = re.compile(r"You've hit your (usage )?limit", re.I)
+# Anchored to the start of the block so replies that merely quote the phrase
+# aren't treated as limit hits.
+LIMIT_RE = re.compile(r"^\s*You've (?:hit|reached) your (?:[\w-]+ )*limit\b", re.I)
 LIMIT_RESET_RE = re.compile(r"resets\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)", re.I)
 LIMIT_PAUSE_FALLBACK = 1800  # seconds, if the reset time can't be parsed
 _limit_pause_lock = threading.Lock()
@@ -825,6 +878,15 @@ def _post_model_notice(session: LiveSession, model: str, prev: str) -> None:
         logger.warning(f"Failed to post model notice: {e}")
 
 
+def _announce_model(session, model: str) -> None:
+    """Backend-agnostic form of _track_model: post the model notice once per
+    session and again if the model changes. `session` is any backend session
+    with channel, thread_ts and model_notified."""
+    if model and model != session.model_notified:
+        _post_model_notice(session, model, session.model_notified)
+        session.model_notified = model
+
+
 def _track_model(session: LiveSession, data: dict) -> None:
     """Announce the served model on the first main-loop assistant event of a
     session, and re-announce if it changes mid-thread (fallback routing).
@@ -906,6 +968,9 @@ def _reader_loop(session: LiveSession) -> None:
                 _track_model(session, data)
                 _track_context(session, data)
                 content = data.get("message", {}).get("content", [])
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "tool_use":
+                        _rd_tool_use(session.thread_ts, block, data.get("parent_tool_use_id"))
                 # Subagent (Agent/Task) events stream through the same stdout
                 # with parent_tool_use_id set — their text is internal chatter,
                 # not a reply to the human. Only main-loop text reaches Slack.
@@ -924,6 +989,12 @@ def _reader_loop(session: LiveSession) -> None:
                         text = block.get("text", "").strip()
                         if text and session._on_text:
                             session._on_text(text)
+
+            elif msg_type == "user":
+                # Tool results stream back as user events; close the tool span.
+                for block in data.get("message", {}).get("content", []) or []:
+                    if isinstance(block, dict) and block.get("type") == "tool_result":
+                        _rd_tool_result(session.thread_ts, block)
 
             elif msg_type == "result":
                 sid = data.get("session_id")
@@ -1082,6 +1153,44 @@ def _get_or_create_codex_session(thread_ts: str, channel: str, user_id: str,
     return session
 
 
+# Registry for grok-backed threads. A GrokSession holds no long-lived process
+# (grok runs one `grok -p` per turn), so an entry is just the saved session id
+# plus the turn lock that serializes messages within a thread.
+_grok_sessions: dict[str, "bot_grok.GrokSession"] = {}
+_grok_sessions_lock = threading.Lock()
+
+
+def _get_or_create_grok_session(thread_ts: str, channel: str, user_id: str,
+                                on_text) -> "bot_grok.GrokSession":
+    with _grok_sessions_lock:
+        existing = _grok_sessions.get(thread_ts)
+        if existing:
+            existing.last_activity = time.time()
+            existing._on_text = on_text
+            return existing
+        session = bot_grok.new_session(thread_ts, channel, user_id, on_text)
+        _grok_sessions[thread_ts] = session
+        return session
+
+
+# Registry for opencode-backed threads — same shape as the grok one.
+_opencode_sessions: dict[str, "bot_opencode.OpenCodeSession"] = {}
+_opencode_sessions_lock = threading.Lock()
+
+
+def _get_or_create_opencode_session(thread_ts: str, channel: str, user_id: str,
+                                    on_text) -> "bot_opencode.OpenCodeSession":
+    with _opencode_sessions_lock:
+        existing = _opencode_sessions.get(thread_ts)
+        if existing:
+            existing.last_activity = time.time()
+            existing._on_text = on_text
+            return existing
+        session = bot_opencode.new_session(thread_ts, channel, user_id, on_text)
+        _opencode_sessions[thread_ts] = session
+        return session
+
+
 def _send_to_claude(session: LiveSession, text: str) -> None:
     """Send a user message to a live Claude process via stdin."""
     session.turns_sent += 1
@@ -1138,6 +1247,16 @@ def _cleanup_idle_sessions() -> None:
             with _codex_sessions_lock:
                 if _codex_sessions.get(ts) is session:
                     _codex_sessions.pop(ts, None)
+        # grok handles hold no process; drop idle ones so the registry
+        # doesn't grow forever. The session id survives on disk.
+        with _grok_sessions_lock:
+            for ts, gs in list(_grok_sessions.items()):
+                if not gs.busy() and now - gs.last_activity > IDLE_TIMEOUT:
+                    _grok_sessions.pop(ts, None)
+        with _opencode_sessions_lock:
+            for ts, ocs in list(_opencode_sessions.items()):
+                if not ocs.busy() and now - ocs.last_activity > IDLE_TIMEOUT:
+                    _opencode_sessions.pop(ts, None)
 
 
 # ---------------------------------------------------------------------------
@@ -1174,6 +1293,214 @@ def audit_interaction(
 # ---------------------------------------------------------------------------
 # Claude CLI (uses long-lived processes with stream-json I/O — see above)
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Raindrop observability — one interaction per Slack turn
+#
+# begin() when the fully assembled prompt goes to the engine, finish() where
+# audit_interaction already runs. Steering messages ride along as input
+# attachments on the running turn; a 👍/👎 on one of the bot's replies becomes a
+# signal on the turn that produced it. Every call is best-effort and swallowed on
+# failure: Raindrop observes the bot, it never changes what the bot does.
+# ---------------------------------------------------------------------------
+
+_raindrop_ready = False
+_rd_lock = threading.Lock()
+# thread_ts → the Interaction currently running in that thread
+_rd_turns: dict[str, object] = {}
+# reply message ts → raindrop event_id, so a reaction can find its turn (bounded)
+_rd_replies: dict[str, str] = {}
+RD_REPLIES_MAX = 2000
+RD_REACTIONS = {
+    "+1": ("thumbs_up", "POSITIVE"), "thumbsup": ("thumbs_up", "POSITIVE"),
+    "-1": ("thumbs_down", "NEGATIVE"), "thumbsdown": ("thumbs_down", "NEGATIVE"),
+}
+
+
+def _raindrop_init() -> None:
+    """Server mode only; the one-shot CLI modes (--send etc.) never track."""
+    global _raindrop_ready
+    if raindrop is None:
+        logger.warning("Raindrop: raindrop-ai not installed — tracking off")
+        return
+    if not RAINDROP_WRITE_KEY:
+        logger.warning("Raindrop: RAINDROP_WRITE_KEY not set — tracking off")
+        return
+    try:
+        raindrop.init(RAINDROP_WRITE_KEY, project_id=RAINDROP_PROJECT_ID,
+                      tracing_enabled=True, bypass_otel_for_tools=True)
+        atexit.register(raindrop.shutdown)
+        _raindrop_ready = True
+        logger.info(f"Raindrop: tracking to project '{RAINDROP_PROJECT_ID}'")
+    except Exception as e:
+        logger.warning(f"Raindrop: init failed — tracking off: {e}")
+
+
+def _rd_begin(user_id: str, text: str, thread_ts: str, channel: str,
+              engine: str, model: str):
+    """Open the turn's interaction. `text` is the exact prompt handed to the engine."""
+    if not _raindrop_ready:
+        return None
+    try:
+        raindrop.identify(user_id, {"name": _get_user_name(user_id)})
+        it = raindrop.begin(
+            user_id=user_id, event="slack_turn", input=text, convo_id=thread_ts,
+            model=model or None,
+            properties={"engine": engine, "channel": channel,
+                        "channel_name": _get_channel_name(channel), "thread_ts": thread_ts},
+        )
+        with _rd_lock:
+            _rd_turns[thread_ts] = it
+        return it
+    except Exception as e:
+        logger.warning(f"Raindrop: begin failed: {e}")
+        return None
+
+
+def _rd_steer(thread_ts: str, text: str) -> None:
+    """A message injected into a running turn is more input for that turn."""
+    with _rd_lock:
+        it = _rd_turns.get(thread_ts)
+    if it is None:
+        return
+    try:
+        it.add_attachments([{"type": "text", "name": "steering message",
+                             "value": text, "role": "input"}])
+    except Exception as e:
+        logger.warning(f"Raindrop: steer attach failed: {e}")
+
+
+# (thread_ts, tool_use_id) → (name, input, started_at, parent_tool_use_id) for
+# tool calls whose result has not streamed back yet.
+_rd_pending_tools: dict[tuple, tuple] = {}
+
+
+def _rd_tool(thread_ts: str, name: str, tool_input, tool_output, started_at: float,
+             error: str | None = None, **props) -> None:
+    """One tool span on the running turn. Output lists (Claude content blocks)
+    are flattened to text; anything else is passed through for the SDK to
+    serialize. Never raises."""
+    with _rd_lock:
+        it = _rd_turns.get(thread_ts)
+    if it is None:
+        return
+    if isinstance(tool_output, list):
+        parts = [b.get("text") for b in tool_output
+                 if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
+        tool_output = "\n".join(parts) if parts else json.dumps(tool_output)[:20000]
+    if isinstance(tool_output, str) and len(tool_output) > 20000:
+        tool_output = tool_output[:20000] + "\n[... truncated ...]"
+    try:
+        it.track_tool(name=name, input=tool_input, output=tool_output,
+                      start_time=started_at, duration_ms=(time.time() - started_at) * 1000,
+                      error=error, properties=props or None)
+    except Exception as e:
+        logger.warning(f"Raindrop: track_tool failed: {e}")
+
+
+def _rd_tool_use(thread_ts: str, block: dict, parent_tool_use_id: str | None) -> None:
+    """Claude/Grok stream-json: an assistant tool_use block starts a tool call."""
+    if not _raindrop_ready or not block.get("id"):
+        return
+    with _rd_lock:
+        _rd_pending_tools[(thread_ts, block["id"])] = (
+            block.get("name") or "tool", block.get("input"), time.time(), parent_tool_use_id)
+
+
+def _rd_tool_result(thread_ts: str, block: dict) -> None:
+    """Claude/Grok stream-json: a user tool_result block closes the matching call."""
+    if not _raindrop_ready:
+        return
+    with _rd_lock:
+        call = _rd_pending_tools.pop((thread_ts, block.get("tool_use_id")), None)
+    if call is None:
+        return
+    name, tool_input, t0, parent = call
+    props = {"parent_tool_use_id": parent, "subagent": True} if parent else {}
+    _rd_tool(thread_ts, name, tool_input, block.get("content"), t0,
+             error="tool_result is_error" if block.get("is_error") else None, **props)
+
+
+def _rd_tool_opencode(thread_ts: str, part: dict) -> None:
+    """OpenCode `tool_use` event: a finished call with input, output and timing."""
+    st = part.get("state") or {}
+    tm = part.get("time") or st.get("time") or {}
+    start = (tm.get("start") or time.time() * 1000) / 1000
+    _rd_tool(thread_ts, part.get("tool") or "tool", st.get("input"), st.get("output"), start,
+             error=str(st.get("error"))[:500] if st.get("status") == "error" else None)
+
+
+def _rd_tool_codex(thread_ts: str, item: dict) -> None:
+    """Codex app-server `item/completed` for a non-message item (commandExecution,
+    fileChange, mcpToolCall, ...). The protocol doesn't give timing, so the span
+    is zero-length at completion time."""
+    itype = item.get("type") or item.get("itemType") or "tool"
+    if itype in ("agentMessage", "reasoning", "userMessage"):
+        return
+    tool_input = item.get("command") or item.get("arguments") or item.get("changes") or item.get("query")
+    tool_output = item.get("aggregatedOutput") or item.get("output") or item.get("result")
+    status = str(item.get("status") or "")
+    err = None
+    if status.lower() in ("failed", "error", "declined") or (item.get("exitCode") not in (None, 0)):
+        err = f"status={status} exit={item.get('exitCode')}"
+    _rd_tool(thread_ts, itype, tool_input, tool_output, time.time(), error=err)
+
+
+def _rd_finish(it, output: str, status: str, duration: float,
+               model: str = "", session_id: str | None = None) -> None:
+    if it is None:
+        return
+    try:
+        it.set_properties({"status": status, "duration_s": round(duration, 1),
+                           "session_id": session_id or ""})
+        if model:
+            it.set_model(model)
+        it.finish(output=output or None)
+    except Exception as e:
+        logger.warning(f"Raindrop: finish failed: {e}")
+    finally:
+        with _rd_lock:
+            for k, v in list(_rd_turns.items()):
+                if v is it:
+                    _rd_turns.pop(k, None)
+                    for pk in [p for p in _rd_pending_tools if p[0] == k]:
+                        _rd_pending_tools.pop(pk, None)
+
+
+def _rd_remember_reply(reply_ts: str, thread_ts: str | None) -> None:
+    """post_response calls this per chunk so a later reaction can find the turn."""
+    if not _raindrop_ready or not thread_ts:
+        return
+    with _rd_lock:
+        it = _rd_turns.get(thread_ts)
+        if it is None:
+            return
+        if len(_rd_replies) >= RD_REPLIES_MAX:
+            _rd_replies.pop(next(iter(_rd_replies)))
+        _rd_replies[reply_ts] = it.id
+
+
+def _rd_reaction(event: dict) -> None:
+    """reaction_added on one of the bot's replies → feedback signal on its turn.
+    Only thumbs count; other emoji are conversation, not feedback."""
+    if not _raindrop_ready:
+        return
+    mapped = RD_REACTIONS.get(event.get("reaction", ""))
+    if not mapped:
+        return
+    item = event.get("item") or {}
+    with _rd_lock:
+        event_id = _rd_replies.get(item.get("ts", ""))
+    if not event_id:
+        return
+    name, sentiment = mapped
+    try:
+        raindrop.track_signal(event_id=event_id, name=name, sentiment=sentiment,
+                              properties={"user": event.get("user", "")})
+        logger.info(f"Raindrop: {name} signal on event {event_id}")
+    except Exception as e:
+        logger.warning(f"Raindrop: signal failed: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -1245,6 +1572,7 @@ def post_response(channel: str, message: str, thread_ts: str | None = None) -> s
                 channel=channel, thread_ts=parent_ts, text=fallback,
                 unfurl_links=False, unfurl_media=False,
             )
+        _rd_remember_reply(result["ts"], thread_ts)
         if parent_ts is None:
             parent_ts = result["ts"]
     return parent_ts
@@ -1723,12 +2051,6 @@ def process_message_async(event: dict) -> None:
     channel = event.get("channel", "")
     thread_ts = event.get("thread_ts") or event.get("ts")
 
-    # While out of usage credits, stay completely silent — the outage was
-    # already announced once when the limit was first hit.
-    if _limit_paused():
-        logger.info(f"Usage-limit pause active — ignoring message in {channel} (thread {thread_ts})")
-        return
-
     # Replace user mentions with readable names
     text = re.sub(
         r"<@([A-Z0-9]+)>",
@@ -1784,12 +2106,16 @@ def process_message_async(event: dict) -> None:
     has_existing_session = (
         _get_session(thread_ts) is not None
         or bot_codex._load_thread_id(thread_ts) is not None
+        or bot_grok._load_session_id(thread_ts) is not None
+        or bot_opencode._load_session_id(thread_ts) is not None
     )
 
     # Check if there's already a live process for this thread
     has_live_process = (
         (thread_ts in _live_sessions and _live_sessions[thread_ts].proc.poll() is None)
         or (thread_ts in _codex_sessions and _codex_sessions[thread_ts].proc.poll() is None)
+        or (thread_ts in _grok_sessions and _grok_sessions[thread_ts].busy())
+        or (thread_ts in _opencode_sessions and _opencode_sessions[thread_ts].busy())
     )
 
     # If this is a thread reply and we have no saved session AND no live process,
@@ -1828,7 +2154,7 @@ def process_message_async(event: dict) -> None:
         channel_name = _get_channel_name(channel)
         prefix = (
             f"A new message in #{channel_name}. "
-            f"Only respond if you're directly addressed by your name '{BOT_DISPLAY_NAME}' or tagged "
+            f"Only respond if you're directly addressed by your name '{BOT_NAME}' or tagged "
             "or if you're already part of the conversation thread. "
             "Respond with exactly \"SKIP\" in ALL other cases. "
             "Don't say 'Skipping this as it's not relevant' or 'Nothing for me to do here' "
@@ -1840,7 +2166,7 @@ def process_message_async(event: dict) -> None:
         channel_name = _get_channel_name(channel)
         prefix = (
             f"[Reminder: #{channel_name} is a shared, multi-person space.] "
-            f"Only respond if you're directly addressed by name '{BOT_DISPLAY_NAME}', tagged, or "
+            f"Only respond if you're directly addressed by name '{BOT_NAME}', tagged, or "
             "actively part of this exchange. In all other cases respond with exactly "
             "\"SKIP\" and nothing else — that suppresses the message in Slack.\n\n"
         )
@@ -1891,17 +2217,35 @@ def process_message_async(event: dict) -> None:
         first_text_sent = True
 
     def pause_for_limit():
-        """Announce the outage once and pause inbound handling until the reset."""
-        until_epoch = _enter_limit_pause(limit_text)
-        if until_epoch:
-            until = datetime.fromtimestamp(until_epoch, timezone.utc)
-            slack_client.chat_postMessage(
-                channel=channel, thread_ts=thread_ts,
-                text=(f"I've run out of usage credits — I'll be back around "
-                      f"{until:%-I:%M%p} UTC. Anything sent before then won't get a reply."),
-            )
+        """No other account has room: pass the CLI's own limit notice through
+        verbatim. The bot never pauses or drops messages on our side; the CLI's
+        wording is the source of truth for when usage comes back."""
+        try:
+            post_response(channel, limit_text, thread_ts=thread_ts)
+        except Exception as e:
+            logger.error(f"Failed to post limit notice in {thread_ts}: {e}")
 
     start = time.time()
+
+    # Raindrop: one interaction per turn. Non-Claude engines begin here; the
+    # Claude path begins inside its turn lock so a steering message (which
+    # joins a running turn) never opens a turn of its own.
+    engine = resolve_backend(channel, user_id)
+    model_cfg, _, _ = resolve_model_settings(channel, user_id)
+    rd_state: dict = {"it": None, "session": None}
+
+    def _rd_done(status: str) -> None:
+        s = rd_state.get("session")
+        served = (getattr(s, "model_notified", "") if s else "") or model_cfg
+        sid = None
+        if s:
+            sid = (getattr(s, "session_id", None) or getattr(s, "codex_thread_id", None)
+                   or getattr(s, "grok_session_id", None) or getattr(s, "oc_session_id", None))
+        _rd_finish(rd_state.get("it"), "\n\n".join(all_texts), status,
+                   time.time() - start, model=served, session_id=sid)
+
+    if engine != "claude":
+        rd_state["it"] = _rd_begin(user_id, text, thread_ts, channel, engine, model_cfg)
 
     # Dispatch: Codex-backed rooms route through bot_codex; every other room
     # falls through to the unchanged Claude path below. send_to_codex blocks
@@ -1924,6 +2268,9 @@ def process_message_async(event: dict) -> None:
                 logger.info(f"Steering message injected mid-turn in Codex thread {thread_ts}")
                 return
             codex_session._on_text = on_text
+            rd_state["session"] = codex_session
+            codex_session._on_item = lambda item, t=thread_ts: _rd_tool_codex(t, item)
+            _announce_model(codex_session, f"{codex_session.served_model or codex_session.model} (codex)")
             bot_codex.send_to_codex(codex_session, text)
             while codex_session.pending_reactions:
                 ch, ts = codex_session.pending_reactions.pop(0)
@@ -1939,6 +2286,7 @@ def process_message_async(event: dict) -> None:
                 channel=channel, thread_ts=thread_ts,
                 text=f"Something went wrong (Codex backend): {e}",
             )
+            _rd_done(f"error: {e}")
             return
         try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
         except Exception: pass
@@ -1946,6 +2294,7 @@ def process_message_async(event: dict) -> None:
             pause_for_limit()
         if skip_detected:
             logger.info(f"Skipped message from {user_id} in {channel} (not relevant)")
+            _rd_done("skipped")
             return
         if not all_texts and codex_session.proc.poll() is not None:
             logger.error(f"Codex process died without responding in thread {thread_ts}")
@@ -1957,12 +2306,95 @@ def process_message_async(event: dict) -> None:
         duration = time.time() - start
         audit_interaction(event, "\n\n".join(all_texts), duration, codex_session.codex_thread_id or "")
         logger.info(f"Codex turn done in {duration:.1f}s for thread {thread_ts}")
+        _rd_done("ok")
+        return
+
+    # grok-backed rooms: one headless `grok -p` per turn, resumed by session
+    # id. send_to_grok blocks until the turn's result; a message that arrives
+    # mid-turn waits on the session's turn lock (no steering on this backend).
+    if resolve_backend(channel, user_id) == "grok":
+        model, effort, model_prompt = resolve_model_settings(channel, user_id)
+        try:
+            grok_session = _get_or_create_grok_session(
+                thread_ts=thread_ts, channel=channel, user_id=user_id, on_text=on_text,
+            )
+            # grok's assistant events carry message.model like Claude's do, so
+            # this is the served model, not the requested one.
+            grok_session._on_model = lambda m, gs=grok_session: _announce_model(gs, m)
+            rd_state["session"] = grok_session
+            grok_session._on_tool_use = lambda blk, parent, t=thread_ts: _rd_tool_use(t, blk, parent)
+            grok_session._on_tool_result = lambda blk, t=thread_ts: _rd_tool_result(t, blk)
+            bot_grok.send_to_grok(
+                grok_session, text, model=model, effort=effort, rules=model_prompt,
+                permission_mode=_permission_mode_for(user_id),
+            )
+        except Exception as e:
+            logger.error(f"grok backend error in thread {thread_ts}: {e}")
+            try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
+            except Exception: pass
+            slack_client.chat_postMessage(
+                channel=channel, thread_ts=thread_ts,
+                text=f"Something went wrong (grok backend): {e}",
+            )
+            _rd_done(f"error: {e}")
+            return
+        try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
+        except Exception: pass
+        if skip_detected:
+            logger.info(f"Skipped message from {user_id} in {channel} (not relevant)")
+            _rd_done("skipped")
+            return
+        duration = time.time() - start
+        audit_interaction(event, "\n\n".join(all_texts), duration, grok_session.grok_session_id or "")
+        logger.info(f"grok turn done in {duration:.1f}s for thread {thread_ts}")
+        _rd_done("ok")
+        return
+
+    # opencode-backed rooms (provider/model ids, open-weight models via
+    # OpenRouter): one `opencode run` per turn, resumed by session id. No
+    # steering; no effort control (opencode's --variant is provider-specific
+    # and rejects unknown values, so it is not passed).
+    if resolve_backend(channel, user_id) == "opencode":
+        model, _effort, model_prompt = resolve_model_settings(channel, user_id)
+        try:
+            oc_session = _get_or_create_opencode_session(
+                thread_ts=thread_ts, channel=channel, user_id=user_id, on_text=on_text,
+            )
+            # No event reports the served model; this is the requested one.
+            _announce_model(oc_session, f"{model or bot_opencode.DEFAULT_OPENCODE_MODEL} (opencode)")
+            rd_state["session"] = oc_session
+            oc_session._on_tool = lambda part, t=thread_ts: _rd_tool_opencode(t, part)
+            bot_opencode.send_to_opencode(
+                oc_session, text, model=model, prompt=model_prompt,
+                auto=(user_id in SUPERVISOR_USERS),
+            )
+        except Exception as e:
+            logger.error(f"opencode backend error in thread {thread_ts}: {e}")
+            try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
+            except Exception: pass
+            slack_client.chat_postMessage(
+                channel=channel, thread_ts=thread_ts,
+                text=f"Something went wrong (opencode backend): {e}",
+            )
+            _rd_done(f"error: {e}")
+            return
+        try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
+        except Exception: pass
+        if skip_detected:
+            logger.info(f"Skipped message from {user_id} in {channel} (not relevant)")
+            _rd_done("skipped")
+            return
+        duration = time.time() - start
+        audit_interaction(event, "\n\n".join(all_texts), duration, oc_session.oc_session_id or "")
+        logger.info(f"opencode turn done in {duration:.1f}s for thread {thread_ts}")
+        _rd_done("ok")
         return
 
     try:
         session = _get_or_create_live_session(thread_ts, channel, user_id=user_id,
                                               fork_from=event.get("_fork_from"),
                                               force_switch=bool(event.get("_account_retry")))
+        rd_state["session"] = session
 
         # Real-time steering: a turn is already running in this thread — don't
         # hold the message until it finishes. Write it to stdin now; the CLI
@@ -1975,6 +2407,7 @@ def process_message_async(event: dict) -> None:
         # interrupt for aborting a slow tool call outright.
         if session.turn_lock.locked():
             _send_to_claude(session, text)
+            _rd_steer(thread_ts, text)
             session.pending_reactions.append((reaction_channel, reaction_msg_ts))
             audit_interaction(event, "(steered into running turn)", 0.0, session.session_id)
             logger.info(f"Steering message injected mid-turn in thread {thread_ts}")
@@ -1986,6 +2419,7 @@ def process_message_async(event: dict) -> None:
             session._on_text = on_text
             session._turn_done.clear()
             session.stopped = False
+            rd_state["it"] = _rd_begin(user_id, text, thread_ts, channel, engine, model_cfg)
 
             _send_to_claude(session, text)
 
@@ -1997,6 +2431,7 @@ def process_message_async(event: dict) -> None:
                     channel=channel, thread_ts=thread_ts,
                     text=f"Sorry, that timed out after {minutes} minutes. Try a simpler question?",
                 )
+                _rd_done("timeout")
                 return
 
             # Check if the process died without producing a response
@@ -2008,6 +2443,7 @@ def process_message_async(event: dict) -> None:
                     channel=channel, thread_ts=thread_ts,
                     text="Sorry, I lost my train of thought. Could you try sending that again?",
                 )
+                _rd_done("process died")
                 return
 
     except Exception as e:
@@ -2018,6 +2454,7 @@ def process_message_async(event: dict) -> None:
             channel=channel, thread_ts=thread_ts,
             text=f"Something went wrong: {e}",
         )
+        _rd_done(f"error: {e}")
         return
 
     duration = time.time() - start
@@ -2048,6 +2485,7 @@ def process_message_async(event: dict) -> None:
         try: slack_client.reactions_remove(channel=reaction_channel, name="eyes", timestamp=reaction_msg_ts)
         except Exception: pass
         logger.info(f"Skipped message from {user_id} in {channel} (not relevant)")
+        _rd_done("skipped")
         return
 
     # Remove eyes reaction
@@ -2074,6 +2512,7 @@ def process_message_async(event: dict) -> None:
             logger.error(f"Could not post empty-response notice: {e}")
 
     audit_interaction(event, full_response, duration, session.session_id)
+    _rd_done("ok")
 
 
 # ---------------------------------------------------------------------------
@@ -2265,7 +2704,7 @@ def handle_member_joined(event):
 
 @app.event("reaction_added")
 def handle_reaction(event):
-    pass
+    _rd_reaction(event)
 
 
 @app.event("file_shared")
@@ -2420,9 +2859,9 @@ def handle_block_action(ack, body):
             "channel": body["channel"]["id"],
             "ts": message["ts"],  # :eyes: lands on the clicked message
             "thread_ts": message.get("thread_ts") or message["ts"],
-            # The bot's name in the text keeps this from being SKIPped by the
+            # BOT_NAME in the text keeps this from being SKIPped by the
             # channel-relevance filter when the click starts a fresh session
-            "text": f"[Button click for {BOT_DISPLAY_NAME}: {_get_user_name(user_id)} clicked {desc} "
+            "text": f"[Button click for {BOT_NAME}: {_get_user_name(user_id)} clicked {desc} "
                     f"(action_id: {action.get('action_id', '')})]",
             # unique per click so repeat clicks on one message aren't deduped
             "client_msg_id": f"{action.get('action_id', '')}:{action.get('action_ts', '')}",
@@ -2824,6 +3263,7 @@ def main():
     # Start idle session cleanup thread
     threading.Thread(target=_cleanup_idle_sessions, daemon=True).start()
 
+    _raindrop_init()
     flask_app.run(host="0.0.0.0", port=PORT)
 
 

@@ -11110,7 +11110,9 @@ def _bot_config_file(bot):
 
 def _bot_history_dir(bot):
     return _bot_config_file(bot).parent / '.model-config-history'
-_MODEL_ID_RE = re.compile(r'^[A-Za-z0-9._\-\[\]]{1,80}$')
+# Slashes and colons allowed for opencode's provider/model ids (e.g.
+# openrouter/deepseek/deepseek-v4-flash, minimax/minimax-m3:free).
+_MODEL_ID_RE = re.compile(r'^[A-Za-z0-9._\-\[\]/:]{1,120}$')
 _SLACK_CHANNEL_ID_RE = re.compile(r'^[CDG][A-Z0-9]{6,}$')
 _SLACK_USER_RE = re.compile(r'^U[A-Z0-9]{6,}$')
 _slack_channels_cache = {}  # bot key → {at, channels, error}

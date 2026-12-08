@@ -6,7 +6,9 @@ An open-source project that lets anyone turn a spare Mac into an always-on AI co
 
 The generalized, open-source version of CC Home Base (Luo Ji's installation). This is what Nityesh's friends and the public use. It includes:
 - `bot.py` — generic Slack bot (Flask + HTTP Events API)
-- `bot_codex.py` — optional alternate backend: drives OpenAI's `codex app-server` for rooms with `"backend": "codex"` in model-config.json
+- `bot_codex.py` — optional alternate backend: drives OpenAI's `codex app-server` for rooms with `"backend": "codex"` in model-config.json (imported lazily by bot.py)
+- `bot_grok.py` — optional alternate backend: one headless `grok -p --resume` per turn for rooms whose model is `grok-*`. Backend is inferred from the model name (gpt-*/o* → codex, grok-* → grok, else claude), so the /models dropdown is the only switch. Both non-Claude backends run in $HOME and read `~/AGENTS.md` (symlink to CLAUDE.md) for identity.
+- `bot_opencode.py` — optional alternate backend: one headless `opencode run --format json -s <session>` per turn for rooms whose model id contains a slash (opencode's `provider/model` form, e.g. `openrouter/deepseek/deepseek-v4-flash`). Open-weight models via OpenRouter, no subscription: needs OPENROUTER_API_KEY in the bot's environment (sourced from `~/.config/secrets/api-keys.env` by `~/scripts/env.sh`). Runs in $HOME with `--dir` set explicitly (without it opencode reuses the last project dir). No event reports the served model, so the notice names the requested one.
 - `CLAUDE.md.example` — template operations manual
 - `identity.md` / `about-you-and-how-you-came-to-life.md` — identity templates
 - `plugins/` — marketplace of skills (coding, creative, more-ai, chief-of-staff)

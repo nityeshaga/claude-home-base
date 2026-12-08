@@ -78,10 +78,18 @@ class CodexSession:
     effort: Optional[str] = None
     # Model the app-server reports on thread/start|resume — what actually serves the thread.
     served_model: Optional[str] = None
+    # The model requested in thread/start. The app-server reports only the
+    # provider ("openai") in its events, never the served model, so this is
+    # the best available answer to "which model is this room on".
+    model: str = ""
+    # Model last announced in the Slack thread (bot.py's model notice).
+    model_notified: str = ""
     stdin_lock: threading.Lock = field(default_factory=threading.Lock)
     turn_lock: threading.Lock = field(default_factory=threading.Lock)
     last_activity: float = field(default_factory=time.time)
     _on_text: Optional[Callable[[str], None]] = field(default=None, repr=False)
+    # Observability hook (bot.py → Raindrop): every completed non-message item
+    _on_item: Optional[Callable[[dict], None]] = field(default=None, repr=False)
     _on_status: Optional[Callable[[str], None]] = field(default=None, repr=False)
     # (context_tokens, context_window) after every thread/tokenUsage/updated
     _on_usage: Optional[Callable[[int, int], None]] = field(default=None, repr=False)
@@ -161,7 +169,7 @@ def spawn_codex_session(
     )
     session = CodexSession(
         proc=proc, thread_ts=thread_ts, channel=channel, user_id=user_id,
-        effort=_map_effort(effort), _on_text=on_text, _on_status=on_status,
+        effort=_map_effort(effort), _on_text=on_text, _on_status=on_status, model=model,
     )
     threading.Thread(target=_reader_loop, args=(session,), daemon=True).start()
     threading.Thread(target=_stderr_drain, args=(session,), daemon=True).start()
@@ -372,6 +380,11 @@ def _dispatch(session: CodexSession, data: dict) -> None:
                 session._on_text(full_text)
         elif itype in ("commandExecution", "fileChange", "reasoning") and session._on_status:
             session._on_status(itype)
+        if itype != "agentMessage" and session._on_item:
+            try:
+                session._on_item(item)
+            except Exception as e:
+                logger.warning(f"Codex item hook failed: {e}")
     elif method == "turn/started":
         turn = params.get("turn") or {}
         tid = turn.get("id") or params.get("turnId") or params.get("id")
