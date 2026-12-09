@@ -15,7 +15,7 @@ Examples:
 The output format follows the file extension unless --format is given.
 
 Environment:
-    OPENAI_API_KEY - Required
+    OPENAI_API_KEY or OPENROUTER_API_KEY (see --provider)
 """
 
 import argparse
@@ -25,6 +25,7 @@ from openai_images import (
     BACKGROUNDS,
     COMPLEXITIES,
     EDIT_FORMATS,
+    PROVIDERS,
     QUALITIES,
     OpenAIImageGenerator,
 )
@@ -109,10 +110,17 @@ def main():
         help="GIF only: delay per frame in milliseconds (API default: 200)",
     )
 
+    parser.add_argument(
+        "--provider",
+        default="auto",
+        choices=PROVIDERS,
+        help="'openai' or 'openrouter'. auto (default) uses OPENAI_API_KEY if set, else OPENROUTER_API_KEY",
+    )
+
     args = parser.parse_args()
 
     try:
-        gen = OpenAIImageGenerator()
+        gen = OpenAIImageGenerator(provider=args.provider)
         paths = gen.edit(
             images=args.image,
             instruction=args.instruction,

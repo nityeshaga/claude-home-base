@@ -1,6 +1,6 @@
 ---
 name: openai-imagegen
-description: Generate and edit images using OpenAI's GPT-Image-2.6 models (Sunburst for detailed work, Flare for fast iteration). Also makes animated GIFs, SVGs and transparent PNGs, and does markup-guided edits. Use this skill when creating high-quality images, marketing assets, infographics, text-heavy graphics, multi-panel compositions, product mockups, UI mockups, short animated GIFs, vector logos and icons, or any image generation task where quality and text accuracy matter. Especially use this when the user needs accurate text in images, multilingual text rendering, character consistency across multiple images, or print-ready output. Triggers on requests like "generate an image", "create a graphic", "make a marketing asset", "design a logo", "create an infographic", or any image creation request.
+description: Generate and edit images using OpenAI's GPT-Image-2.6 models (Sunburst for detailed work, Flare for fast iteration), with an OpenAI or OpenRouter key. Also makes animated GIFs, SVGs and transparent PNGs, and does markup-guided edits. Use this skill when creating high-quality images, marketing assets, infographics, text-heavy graphics, multi-panel compositions, product mockups, UI mockups, short animated GIFs, vector logos and icons, or any image generation task where quality and text accuracy matter. Especially use this when the user needs accurate text in images, multilingual text rendering, character consistency across multiple images, or print-ready output. Triggers on requests like "generate an image", "create a graphic", "make a marketing asset", "design a logo", "create an infographic", or any image creation request.
 ---
 
 # OpenAI Image Generation (GPT-Image-2.6)
@@ -18,16 +18,16 @@ Both cost the same per image. Pick Flare when speed matters and Sunburst when th
 
 ## Before You Start
 
-1. Check if `OPENAI_API_KEY` is set in the environment.
+1. Check if `OPENAI_API_KEY` or `OPENROUTER_API_KEY` is set in the environment. The scripts run on either one (see Providers below).
 
-2. **If `OPENAI_API_KEY` is NOT available → use ChatGPT Prompt Mode.** Instead of running scripts, output a ready-to-paste prompt the user can copy into ChatGPT. Follow these rules:
+2. **If neither key is available → use ChatGPT Prompt Mode.** Instead of running scripts, output a ready-to-paste prompt the user can copy into ChatGPT. Follow these rules:
    - Output the full image generation prompt in a code block labeled "ChatGPT Prompt"
    - Apply all the prompting best practices from the Prompting Guide below — structure it as background → subject → details → constraints
    - Include recommended settings as a note: quality, size, aspect ratio
    - If the task involves editing, tell the user which image(s) to attach and what instruction to give
    - If the task involves multiple images (e.g., a series), give each prompt separately numbered
 
-3. **If `OPENAI_API_KEY` IS available → use the scripts.** Use the venv Python for all script invocations:
+3. **If either key IS available → use the scripts.** Use the venv Python for all script invocations:
 
 ```bash
 SCRIPTS_DIR="${CLAUDE_PLUGIN_ROOT}/skills/openai-imagegen/scripts"
@@ -40,7 +40,15 @@ python3.12 -m venv "${SCRIPTS_DIR}/.venv"
 "${SCRIPTS_DIR}/.venv/bin/pip" install -U "openai>=3.50" Pillow
 ```
 
-The scripts need `openai>=3.50`. If a script fails with `unexpected keyword argument 'complexity'` (or `markup`, `svg`, `frame_count`), the venv predates the 2.6 models: rerun the `pip install -U` line.
+The OpenAI route needs `openai>=3.50`; the OpenRouter route needs no package. If a script fails with `unexpected keyword argument 'complexity'` (or `markup`, `svg`, `frame_count`), the venv predates the 2.6 models: rerun the `pip install -U` line.
+
+## Providers
+
+| `--provider` | Key | Notes |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | OpenAI directly. Everything in this skill works |
+| `openrouter` | `OPENROUTER_API_KEY` | Same models and price through OpenRouter. No SVG output and no `--mask`; use `--markup` instead of a mask |
+| `auto` (default) | whichever is set | OpenAI when both are set |
 
 ## Scripts
 
@@ -118,6 +126,7 @@ overlay.save("overlay.png")
 | `--svg-model` | SVG only: the text model that writes the SVG | `gpt-6.1-sol` |
 | `--markup` / `--mask` | Edit only, see above | None |
 | `--n` | 1-10 (number of images; must be 1 for svg) | 1 |
+| `--provider` | `auto`, `openai`, `openrouter` | `auto` |
 | `--preset` | `draft`, `social`, `print`, `wide`, `portrait` | None |
 
 ### GIF and SVG notes

@@ -11,7 +11,7 @@ Examples:
     python3 edit_image.py portrait.png "Make it look like a Van Gogh painting" artistic.png --model gemini-3-pro-image
 
 Environment:
-    GEMINI_API_KEY - Required (set via Claude Desktop environment settings)
+    GEMINI_API_KEY or OPENROUTER_API_KEY (see --provider)
 """
 
 import argparse
@@ -22,6 +22,9 @@ from typing import Optional
 from PIL import Image
 from google import genai
 from google.genai import types
+
+import openrouter
+from openrouter import PROVIDERS, resolve_provider
 
 
 # v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
@@ -57,6 +60,7 @@ def edit_image(
     image_size: Optional[str] = None,
     background: Optional[str] = None,
     thinking: Optional[str] = None,
+    provider: Optional[str] = None,
 ) -> tuple[list[str], Optional[str]]:
     """Edit an existing image based on text instructions.
 
@@ -75,10 +79,17 @@ def edit_image(
         A layer split returns several images: the first is saved to output_path,
         the rest to output_1.png, output_2.png and so on, in the order returned.
     """
-    api_key = get_api_key()
-
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"Input image not found: {input_path}")
+
+    if resolve_provider(provider) == "openrouter":
+        return openrouter.generate(
+            instruction, output_path, model=model, image_paths=(input_path,),
+            aspect_ratio=aspect_ratio, image_size=image_size,
+            background=background, thinking=thinking,
+        )
+
+    api_key = get_api_key()
 
     client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
 
@@ -164,6 +175,13 @@ def main():
         help="How much the model plans first. Use high for layer splits of dense images"
     )
 
+    parser.add_argument(
+        "--provider",
+        default="auto",
+        choices=PROVIDERS,
+        help="'google' or 'openrouter'. auto (default) uses GEMINI_API_KEY if set, else OPENROUTER_API_KEY"
+    )
+
     args = parser.parse_args()
 
     try:
@@ -176,6 +194,7 @@ def main():
             image_size=args.size,
             background=args.background,
             thinking=args.thinking,
+            provider=args.provider,
         )
 
         for path in saved:

@@ -1,15 +1,27 @@
 ---
 name: gemini-imagegen
-description: Generate and edit images using the Gemini API (Nano Banana 3). Use this skill when creating images from text prompts, editing existing images, applying style transfers, generating logos with text, creating stickers, product mockups, or any image generation/manipulation task. Supports text-to-image, image editing, transparent backgrounds, splitting a flat image into layers, multi-turn refinement, and composition from multiple reference images.
+description: Generate and edit images using Google's Nano Banana 3, with a Gemini or OpenRouter key. Use this skill when creating images from text prompts, editing existing images, applying style transfers, generating logos with text, creating stickers, product mockups, or any image generation/manipulation task. Supports text-to-image, image editing, transparent backgrounds, splitting a flat image into layers, multi-turn refinement, and composition from multiple reference images.
 ---
 
 # Gemini Image Generation (Nano Banana 3)
 
-Generate and edit images using Google's Gemini API. The default model is Nano Banana 3 (`gemini-nano-banana-3`, released December 8, 2026). It has no free tier: the API key's project needs billing or prepaid credit, and a `402 ... credits are depleted` error means the credit ran out.
+Generate and edit images using Google's Gemini API. The default model is Nano Banana 3 (`gemini-nano-banana-3`, released December 8, 2026). It has no free tier: the API key's project needs billing or prepaid credit.
+
+## Providers
+
+The generate, edit and compose scripts run on either key:
+
+| `--provider` | Key | Notes |
+|---|---|---|
+| `google` | `GEMINI_API_KEY` | Google's API directly |
+| `openrouter` | `OPENROUTER_API_KEY` | Same model and price through OpenRouter |
+| `auto` (default) | whichever is set | Google when both are set |
+
+If Google returns `402 ... credits are depleted`, rerun the same command with `--provider openrouter`. `multi_turn_chat.py` is Google-only.
 
 ## Before You Start
 
-1. Check if `GEMINI_API_KEY` is set in the environment. If not present, ask the user to configure it:
+1. Check if `GEMINI_API_KEY` or `OPENROUTER_API_KEY` is set in the environment. If neither is present, ask the user to configure one:
    - Get a Gemini API key from https://aistudio.google.com/apikey
    - In Claude Desktop, click the gear icon next to the "Local" dropdown
    - Add `GEMINI_API_KEY=your_key_here` in the Environment variables dialog
@@ -38,7 +50,7 @@ Use these scripts for all image generation tasks. Always invoke with `$PYTHON` (
 **Use when:** User wants to create a new image from a text description
 
 ```bash
-$PYTHON "${SCRIPTS_DIR}/generate_image.py" "prompt" output.png [--model MODEL] [--aspect RATIO] [--size SIZE] [--background BACKGROUND]
+$PYTHON "${SCRIPTS_DIR}/generate_image.py" "prompt" output.png [--model MODEL] [--aspect RATIO] [--size SIZE] [--background BACKGROUND] [--provider PROVIDER]
 
 # Transparent background (RGBA PNG)
 $PYTHON "${SCRIPTS_DIR}/generate_image.py" "Sticker of a smiling sun" sun.png --background transparent
@@ -48,7 +60,7 @@ $PYTHON "${SCRIPTS_DIR}/generate_image.py" "Sticker of a smiling sun" sun.png --
 **Use when:** User wants to edit or transform an existing image
 
 ```bash
-$PYTHON "${SCRIPTS_DIR}/edit_image.py" input.png "instruction" output.png [--model MODEL] [--aspect RATIO] [--size SIZE] [--background BACKGROUND] [--thinking LEVEL]
+$PYTHON "${SCRIPTS_DIR}/edit_image.py" input.png "instruction" output.png [--model MODEL] [--aspect RATIO] [--size SIZE] [--background BACKGROUND] [--thinking LEVEL] [--provider PROVIDER]
 
 # Cut one object out onto a transparent background
 $PYTHON "${SCRIPTS_DIR}/edit_image.py" desk.png "Segment and extract only the mug onto a transparent background. Keep its original position on the canvas." mug.png --background transparent
@@ -66,12 +78,13 @@ A layer split is an edit whose instruction lists each layer, 3 to 6 per request.
 - A split can take several minutes.
 - The layers are pictures, not editable text. To change the words on a layer, regenerate that layer or render the text yourself.
 - The background layer is redrawn across the whole frame, so check it against the source before relying on it.
+- A layer can come back resized or moved despite the instruction. Stack the layers over the background and compare with the source before using them; rerun if one is off.
 
 ### compose_images.py - Combine multiple images
 **Use when:** User wants to merge elements from multiple images (up to 14)
 
 ```bash
-$PYTHON "${SCRIPTS_DIR}/compose_images.py" "instruction" output.png image1.png [image2.png ...] [--model MODEL] [--aspect RATIO] [--size SIZE]
+$PYTHON "${SCRIPTS_DIR}/compose_images.py" "instruction" output.png image1.png [image2.png ...] [--model MODEL] [--aspect RATIO] [--size SIZE] [--provider PROVIDER]
 ```
 
 ### multi_turn_chat.py - Iterative refinement
@@ -90,6 +103,7 @@ $PYTHON "${SCRIPTS_DIR}/multi_turn_chat.py" [--model MODEL] [--output-dir DIR]
 | `--size` | 1K (default), 2K, 4K, 8K (Nano Banana 3 only) |
 | `--background` | `auto`, `transparent` (RGBA PNG), `opaque`. Nano Banana 3 only. generate and edit |
 | `--thinking` | `minimal`, `medium`, `high`. Edit only |
+| `--provider` | `auto` (default), `google`, `openrouter`. generate, edit and compose |
 
 **Model selection:** Use `gemini-nano-banana-3`. Fall back to `gemini-3-pro-image` only if a result is unsatisfactory; it has no transparency, layers or 8K.
 

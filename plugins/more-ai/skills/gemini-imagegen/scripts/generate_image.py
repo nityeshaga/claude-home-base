@@ -12,7 +12,7 @@ Examples:
     python3 generate_image.py "Sticker of a smiling sun" sun.png --background transparent
 
 Environment:
-    GEMINI_API_KEY - Required (set via Claude Desktop environment settings)
+    GEMINI_API_KEY or OPENROUTER_API_KEY (see --provider)
 """
 
 import argparse
@@ -22,6 +22,9 @@ from typing import Optional
 
 from google import genai
 from google.genai import types
+
+import openrouter
+from openrouter import PROVIDERS, resolve_provider
 
 
 # v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
@@ -55,6 +58,7 @@ def generate_image(
     aspect_ratio: Optional[str] = None,
     image_size: Optional[str] = None,
     background: Optional[str] = None,
+    provider: Optional[str] = None,
 ) -> Optional[str]:
     """Generate an image from a text prompt.
 
@@ -69,6 +73,13 @@ def generate_image(
     Returns:
         Any text response from the model, or None
     """
+    if resolve_provider(provider) == "openrouter":
+        _, text = openrouter.generate(
+            prompt, output_path, model=model, aspect_ratio=aspect_ratio,
+            image_size=image_size, background=background,
+        )
+        return text
+
     api_key = get_api_key()
     client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
 
@@ -141,6 +152,13 @@ def main():
         help="Background. transparent returns an RGBA PNG; save to a .png path"
     )
 
+    parser.add_argument(
+        "--provider",
+        default="auto",
+        choices=PROVIDERS,
+        help="'google' or 'openrouter'. auto (default) uses GEMINI_API_KEY if set, else OPENROUTER_API_KEY"
+    )
+
     args = parser.parse_args()
 
     try:
@@ -151,6 +169,7 @@ def main():
             aspect_ratio=args.aspect,
             image_size=args.size,
             background=args.background,
+            provider=args.provider,
         )
 
         print(f"Image saved to: {args.output}")

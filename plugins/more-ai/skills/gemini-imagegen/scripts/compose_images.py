@@ -13,7 +13,7 @@ Examples:
 Note: Supports up to 14 reference images.
 
 Environment:
-    GEMINI_API_KEY - Required (set via Claude Desktop environment settings)
+    GEMINI_API_KEY or OPENROUTER_API_KEY (see --provider)
 """
 
 import argparse
@@ -23,6 +23,9 @@ import sys
 from PIL import Image
 from google import genai
 from google.genai import types
+
+import openrouter
+from openrouter import PROVIDERS, resolve_provider
 
 
 # v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
@@ -56,6 +59,7 @@ def compose_images(
     model: str = "gemini-nano-banana-3",
     aspect_ratio: str | None = None,
     image_size: str | None = None,
+    provider: str | None = None,
 ) -> str | None:
     """Compose multiple images based on instructions.
 
@@ -70,8 +74,6 @@ def compose_images(
     Returns:
         Any text response from the model, or None
     """
-    api_key = get_api_key()
-
     if len(image_paths) > 14:
         raise ValueError("Maximum 14 reference images supported")
 
@@ -83,6 +85,14 @@ def compose_images(
         if not os.path.exists(path):
             raise FileNotFoundError(f"Image not found: {path}")
 
+    if resolve_provider(provider) == "openrouter":
+        _, text = openrouter.generate(
+            instruction, output_path, model=model, image_paths=tuple(image_paths),
+            aspect_ratio=aspect_ratio, image_size=image_size,
+        )
+        return text
+
+    api_key = get_api_key()
     client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
 
     # Load images
@@ -154,6 +164,13 @@ def main():
         help="Output resolution (default 1K; 8K is Nano Banana 3 only)"
     )
 
+    parser.add_argument(
+        "--provider",
+        default="auto",
+        choices=PROVIDERS,
+        help="'google' or 'openrouter'. auto (default) uses GEMINI_API_KEY if set, else OPENROUTER_API_KEY"
+    )
+
     args = parser.parse_args()
 
     try:
@@ -164,6 +181,7 @@ def main():
             model=args.model,
             aspect_ratio=args.aspect,
             image_size=args.size,
+            provider=args.provider,
         )
 
         print(f"Composed image saved to: {args.output}")

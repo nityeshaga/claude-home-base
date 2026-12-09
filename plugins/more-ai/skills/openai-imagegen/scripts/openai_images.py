@@ -11,18 +11,26 @@ Usage:
     gen.edit(["room.png"], "Recolor the circled vase blue", "out.png", markup="overlay.png")
 
 Environment:
-    OPENAI_API_KEY - Required
+    OPENAI_API_KEY     - calls OpenAI directly
+    OPENROUTER_API_KEY - calls the same models through OpenRouter
 
-Needs openai>=3.50 (complexity, markup, gif and svg arrived with the 2.6 models).
+One of the two is required. With both set, OpenAI is used unless
+provider="openrouter" is passed.
+
+Needs openai>=3.50 for the OpenAI route (complexity, markup, gif and svg
+arrived with the 2.6 models). The OpenRouter route needs no package.
 """
 
 import base64
+import json
+import mimetypes
 import os
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
-
-from openai import OpenAI
 
 
 MODELS = {
@@ -59,12 +67,69 @@ _EXTENSION_FORMATS = {
 }
 
 
-def get_api_key() -> str:
-    api_key = os.environ.get("OPENAI_API_KEY")
+PROVIDERS = ["auto", "openai", "openrouter"]
+OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images"
+_PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
+
+
+def resolve_provider(provider: Optional[str] = None) -> str:
+    """'auto' picks OpenAI when OPENAI_API_KEY is set, otherwise OpenRouter."""
+    provider = provider or "auto"
+    if provider == "auto":
+        for name, env in _PROVIDER_KEYS.items():
+            if os.environ.get(env):
+                return name
+        print("Set OPENAI_API_KEY or OPENROUTER_API_KEY.", file=sys.stderr)
+        sys.exit(1)
+    return provider
+
+
+def get_api_key(provider: str = "openai") -> str:
+    env = _PROVIDER_KEYS[provider]
+    api_key = os.environ.get(env)
     if not api_key:
-        print("OPENAI_API_KEY environment variable not set.", file=sys.stderr)
+        print(f"{env} environment variable not set.", file=sys.stderr)
         sys.exit(1)
     return api_key
+
+
+def _data_url(path: str | Path) -> dict:
+    mime = mimetypes.guess_type(str(path))[0] or "image/png"
+    data = base64.b64encode(Path(path).read_bytes()).decode()
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+
+
+def _openrouter_images(api_key: str, kwargs: dict, images=(), markup=None):
+    """Send an images.generate / images.edit call to OpenRouter's images endpoint."""
+    if kwargs.get("output_format") == "svg":
+        raise ValueError("SVG output is not available through OpenRouter. Use --provider openai.")
+
+    body = {k: v for k, v in kwargs.items() if k not in ("complexity", "svg")}
+    body["model"] = f"openai/{body['model']}" if "/" not in body["model"] else body["model"]
+    if body.get("size") == "auto":
+        del body["size"]
+    if kwargs.get("complexity"):
+        body["provider"] = {"options": {"openai": {"complexity": kwargs["complexity"]}}}
+    if images:
+        body["input_references"] = [_data_url(p) for p in images]
+    if markup:
+        body["markup"] = _data_url(markup)
+
+    request = urllib.request.Request(
+        OPENROUTER_IMAGES_URL,
+        data=json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            result = json.load(response)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"OpenRouter {e.code}: {e.read().decode(errors='replace')[:600]}") from None
+
+    data = [SimpleNamespace(b64_json=item["b64_json"]) for item in result.get("data", [])]
+    if not data:
+        raise RuntimeError(f"OpenRouter returned no image: {json.dumps(result)[:600]}")
+    return SimpleNamespace(data=data)
 
 
 def resolve_model(model: Optional[str]) -> str:
@@ -109,8 +174,14 @@ def _save(result, output: Path, output_format: str) -> list[Path]:
 
 class OpenAIImageGenerator:
 
-    def __init__(self, api_key: Optional[str] = None):
-        self.client = OpenAI(api_key=api_key or get_api_key())
+    def __init__(self, api_key: Optional[str] = None, provider: Optional[str] = None):
+        self.provider = resolve_provider(provider)
+        self.api_key = api_key or get_api_key(self.provider)
+        self.client = None
+        if self.provider == "openai":
+            from openai import OpenAI
+
+            self.client = OpenAI(api_key=self.api_key)
 
     def generate(
         self,
@@ -163,7 +234,10 @@ class OpenAIImageGenerator:
         if output_format == "svg":
             kwargs["svg"] = {"model": svg_model or SVG_AUTHOR_MODEL}
 
-        result = self.client.images.generate(**kwargs)
+        if self.provider == "openrouter":
+            result = _openrouter_images(self.api_key, kwargs)
+        else:
+            result = self.client.images.generate(**kwargs)
         return _save(result, output, output_format)
 
     def edit(
@@ -190,10 +264,12 @@ class OpenAIImageGenerator:
         if mask and markup:
             raise ValueError("Use --mask or --markup, not both.")
 
-        files = [open(str(img), "rb") for img in images]
+        if mask and self.provider == "openrouter":
+            raise ValueError("--mask is not available through OpenRouter. Use --markup, or --provider openai.")
+
+        files = [] if self.provider == "openrouter" else [open(str(img), "rb") for img in images]
         kwargs = {
             "model": resolve_model(model),
-            "image": files if len(files) > 1 else files[0],
             "prompt": instruction,
             "quality": quality,
             "size": _normalize_size(size),
@@ -210,6 +286,11 @@ class OpenAIImageGenerator:
             kwargs["frame_count"] = frame_count
         if frame_duration_ms is not None:
             kwargs["frame_duration_ms"] = frame_duration_ms
+        if self.provider == "openrouter":
+            result = _openrouter_images(self.api_key, kwargs, images=images, markup=markup)
+            return _save(result, output, output_format)
+
+        kwargs["image"] = files if len(files) > 1 else files[0]
         if mask:
             kwargs["mask"] = open(str(mask), "rb")
             files.append(kwargs["mask"])
