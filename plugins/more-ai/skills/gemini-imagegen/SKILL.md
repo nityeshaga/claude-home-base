@@ -1,11 +1,11 @@
 ---
 name: gemini-imagegen
-description: Generate and edit images using the Gemini API (Nano Banana). Use this skill when creating images from text prompts, editing existing images, applying style transfers, generating logos with text, creating stickers, product mockups, or any image generation/manipulation task. Supports text-to-image, image editing, multi-turn refinement, and composition from multiple reference images.
+description: Generate and edit images using the Gemini API (Nano Banana 3). Use this skill when creating images from text prompts, editing existing images, applying style transfers, generating logos with text, creating stickers, product mockups, or any image generation/manipulation task. Supports text-to-image, image editing, transparent backgrounds, splitting a flat image into layers, multi-turn refinement, and composition from multiple reference images.
 ---
 
-# Gemini Image Generation (Nano Banana 2)
+# Gemini Image Generation (Nano Banana 3)
 
-Generate and edit images using Google's Gemini API.
+Generate and edit images using Google's Gemini API. The default model is Nano Banana 3 (`gemini-nano-banana-3`, released December 8, 2026). It has no free tier: the API key's project needs billing or prepaid credit, and a `402 ... credits are depleted` error means the credit ran out.
 
 ## Before You Start
 
@@ -25,8 +25,10 @@ PYTHON="${SCRIPTS_DIR}/.venv/bin/python3"
 If the venv doesn't exist yet, create it:
 ```bash
 python3.12 -m venv "${SCRIPTS_DIR}/.venv"
-"${SCRIPTS_DIR}/.venv/bin/pip" install google-genai Pillow
+"${SCRIPTS_DIR}/.venv/bin/pip" install -U "google-genai>=3.8" Pillow
 ```
+
+If a script fails on an unknown `background` field, the venv predates Nano Banana 3: rerun the `pip install -U` line.
 
 ## Scripts
 
@@ -36,15 +38,34 @@ Use these scripts for all image generation tasks. Always invoke with `$PYTHON` (
 **Use when:** User wants to create a new image from a text description
 
 ```bash
-$PYTHON "${SCRIPTS_DIR}/generate_image.py" "prompt" output.png [--model MODEL] [--aspect RATIO] [--size SIZE]
+$PYTHON "${SCRIPTS_DIR}/generate_image.py" "prompt" output.png [--model MODEL] [--aspect RATIO] [--size SIZE] [--background BACKGROUND]
+
+# Transparent background (RGBA PNG)
+$PYTHON "${SCRIPTS_DIR}/generate_image.py" "Sticker of a smiling sun" sun.png --background transparent
 ```
 
 ### edit_image.py - Modify existing images
 **Use when:** User wants to edit or transform an existing image
 
 ```bash
-$PYTHON "${SCRIPTS_DIR}/edit_image.py" input.png "instruction" output.png [--model MODEL] [--aspect RATIO] [--size SIZE]
+$PYTHON "${SCRIPTS_DIR}/edit_image.py" input.png "instruction" output.png [--model MODEL] [--aspect RATIO] [--size SIZE] [--background BACKGROUND] [--thinking LEVEL]
+
+# Cut one object out onto a transparent background
+$PYTHON "${SCRIPTS_DIR}/edit_image.py" desk.png "Segment and extract only the mug onto a transparent background. Keep its original position on the canvas." mug.png --background transparent
+
+# Split a flat image into layers
+$PYTHON "${SCRIPTS_DIR}/edit_image.py" poster.png "Decompose this image into 4 separate full-canvas registered layers: (1) the inpainted background with everything else removed, (2) the coffee cup, (3) the headline text, (4) the schedule table. Do not re-centre, enlarge or crop any layer." layer.png --aspect 1:1 --thinking high
 ```
+
+### Layer splits
+
+A layer split is an edit whose instruction lists each layer, 3 to 6 per request. The images come back in stacking order and are saved as `layer.png` (the background, with the foreground painted out), then `layer_1.png`, `layer_2.png` and so on, each a full-canvas transparent PNG.
+
+- Save to a `.png` path, pass `--aspect` to match the source, and use `--thinking high` for dense images.
+- Leave `--background` unset. `transparent` would make the background layer transparent too.
+- A split can take several minutes.
+- The layers are pictures, not editable text. To change the words on a layer, regenerate that layer or render the text yourself.
+- The background layer is redrawn across the whole frame, so check it against the source before relying on it.
 
 ### compose_images.py - Combine multiple images
 **Use when:** User wants to merge elements from multiple images (up to 14)
@@ -64,11 +85,15 @@ $PYTHON "${SCRIPTS_DIR}/multi_turn_chat.py" [--model MODEL] [--output-dir DIR]
 
 | Option | Values |
 |--------|--------|
-| `--model` | `gemini-3.1-flash-image-preview` (default, fastest, best instruction following), `gemini-3-pro-image-preview` (fallback / best quality, text rendering, 4K), `gemini-2.5-flash-image` (stable/GA, legacy) |
-
-**Model selection:** Try `gemini-3.1-flash-image-preview` first (fastest, great quality). If it fails or the result is unsatisfactory (e.g., poor text rendering, complex composition), fall back to `gemini-3-pro-image-preview` which produces studio-quality output at the cost of speed.
+| `--model` | `gemini-nano-banana-3` (default), `gemini-3-pro-image` (Nano Banana Pro, fallback) |
 | `--aspect` | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 |
-| `--size` | 512 (3.1 flash only), 1K, 2K, 4K (pro only) |
+| `--size` | 1K (default), 2K, 4K, 8K (Nano Banana 3 only) |
+| `--background` | `auto`, `transparent` (RGBA PNG), `opaque`. Nano Banana 3 only. generate and edit |
+| `--thinking` | `minimal`, `medium`, `high`. Edit only |
+
+**Model selection:** Use `gemini-nano-banana-3`. Fall back to `gemini-3-pro-image` only if a result is unsatisfactory; it has no transparency, layers or 8K.
+
+Cost per image on Nano Banana 3: about $0.034 at 1K, $0.05 at 2K, $0.11 at 4K, $0.34 at 8K.
 
 ### remove_bg.py - Remove image backgrounds
 **Use when:** User wants to remove the background from an image (uses macOS Shortcuts)
@@ -87,7 +112,10 @@ Write prompts like Midjourney experts - be detailed and specific:
   > "A photorealistic close-up portrait, 85mm lens, soft golden hour light, shallow depth of field"
 - **Stylized art:** Specify style, outlines, shading explicitly
   > "A kawaii-style sticker of a happy red panda, bold outlines, cel-shading, white background"
-- **Text in images:** Use pro model, be explicit about font and placement
+- **Text in images:** Put the exact words in quotes, be explicit about font and placement
   > "Logo with text 'Daily Grind' in clean sans-serif, black and white, coffee bean motif"
 - **Product mockups:** Describe lighting setup and surface
   > "Studio-lit product photo on polished concrete, three-point softbox setup, 45-degree angle"
+- **Exact colours:** Give hex codes in the prompt
+  > "Change only the mug to solid #E4572E. Keep everything else the same."
+- **Transparent output:** Use `--background transparent` and do not describe a background (no "white background", no "checkerboard") in the prompt

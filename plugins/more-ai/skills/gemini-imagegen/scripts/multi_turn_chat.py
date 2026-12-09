@@ -33,6 +33,9 @@ from google import genai
 from google.genai import types
 
 
+# v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
+HTTP_OPTIONS = types.HttpOptions(api_version="v1beta", timeout=600_000)
+
 API_KEY_ERROR = """
 GEMINI_API_KEY environment variable not set.
 
@@ -59,12 +62,12 @@ class ImageChat:
 
     def __init__(
         self,
-        model: str = "gemini-3.1-flash-image-preview",
+        model: str = "gemini-nano-banana-3",
         output_dir: str = ".",
     ):
         api_key = get_api_key()
 
-        self.client = genai.Client(api_key=api_key)
+        self.client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
         self.model = model
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -140,8 +143,8 @@ def main():
     )
     parser.add_argument(
         "--model", "-m",
-        default="gemini-3.1-flash-image-preview",
-        choices=["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"],
+        default="gemini-nano-banana-3",
+        choices=["gemini-nano-banana-3", "gemini-3-pro-image"],
         help="Model to use"
     )
     parser.add_argument(

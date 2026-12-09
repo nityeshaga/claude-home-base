@@ -25,8 +25,11 @@ from google.genai import types
 
 
 AspectRatio = Literal["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"]
-ImageSize = Literal["512", "1K", "2K", "4K"]
-Model = Literal["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"]
+ImageSize = Literal["1K", "2K", "4K", "8K"]
+Model = Literal["gemini-nano-banana-3", "gemini-3-pro-image"]
+
+# v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
+HTTP_OPTIONS = types.HttpOptions(api_version="v1beta", timeout=600_000)
 
 API_KEY_ERROR = """
 GEMINI_API_KEY environment variable not set.
@@ -52,11 +55,10 @@ def get_api_key() -> str:
 class GeminiImageGenerator:
     """High-level interface for Gemini image generation."""
 
-    FLASH = "gemini-3.1-flash-image-preview"
-    FLASH_STABLE = "gemini-2.5-flash-image"
-    PRO = "gemini-3-pro-image-preview"
+    NANO_BANANA_3 = "gemini-nano-banana-3"
+    PRO = "gemini-3-pro-image"
 
-    def __init__(self, api_key: str | None = None, model: Model = FLASH):
+    def __init__(self, api_key: str | None = None, model: Model = NANO_BANANA_3):
         """Initialize the generator.
 
         Args:
@@ -64,7 +66,7 @@ class GeminiImageGenerator:
             model: Default model to use
         """
         self.api_key = api_key or get_api_key()
-        self.client = genai.Client(api_key=self.api_key)
+        self.client = genai.Client(api_key=self.api_key, http_options=HTTP_OPTIONS)
         self.model = model
 
     def _build_config(
@@ -108,7 +110,7 @@ class GeminiImageGenerator:
             model: Override default model
             aspect_ratio: Output aspect ratio
             image_size: Output resolution
-            google_search: Enable Google Search grounding (Pro only)
+            google_search: Enable Google Search grounding
 
         Returns:
             Tuple of (output path, optional text response)
@@ -192,7 +194,7 @@ class GeminiImageGenerator:
             instruction: Composition instruction
             images: List of input images (up to 14)
             output: Output file path
-            model: Override default model (Pro recommended)
+            model: Override default model
             aspect_ratio: Output aspect ratio
             image_size: Output resolution
 
@@ -213,7 +215,7 @@ class GeminiImageGenerator:
         contents = [instruction] + loaded
 
         response = self.client.models.generate_content(
-            model=model or self.PRO,  # Pro recommended for composition
+            model=model or self.model,
             contents=contents,
             config=config,
         )

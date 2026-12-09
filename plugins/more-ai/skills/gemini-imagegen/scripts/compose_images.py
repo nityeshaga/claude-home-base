@@ -10,7 +10,7 @@ Examples:
     python3 compose_images.py "Put the cat from the first image on the couch from the second" result.png cat.png couch.png
     python3 compose_images.py "Apply the art style from the first image to the scene in the second" styled.png style.png photo.png
 
-Note: Supports up to 14 reference images (Gemini 3 Pro only).
+Note: Supports up to 14 reference images.
 
 Environment:
     GEMINI_API_KEY - Required (set via Claude Desktop environment settings)
@@ -24,6 +24,9 @@ from PIL import Image
 from google import genai
 from google.genai import types
 
+
+# v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
+HTTP_OPTIONS = types.HttpOptions(api_version="v1beta", timeout=600_000)
 
 API_KEY_ERROR = """
 GEMINI_API_KEY environment variable not set.
@@ -50,7 +53,7 @@ def compose_images(
     instruction: str,
     output_path: str,
     image_paths: list[str],
-    model: str = "gemini-3-pro-image-preview",
+    model: str = "gemini-nano-banana-3",
     aspect_ratio: str | None = None,
     image_size: str | None = None,
 ) -> str | None:
@@ -60,7 +63,7 @@ def compose_images(
         instruction: Text description of how to combine images
         output_path: Path to save the result
         image_paths: List of input image paths (up to 14)
-        model: Gemini model to use (pro recommended)
+        model: Gemini model to use
         aspect_ratio: Output aspect ratio
         image_size: Output resolution
 
@@ -80,7 +83,7 @@ def compose_images(
         if not os.path.exists(path):
             raise FileNotFoundError(f"Image not found: {path}")
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
 
     # Load images
     images = [Image.open(path) for path in image_paths]
@@ -136,9 +139,9 @@ def main():
     parser.add_argument("images", nargs="+", help="Input images (up to 14)")
     parser.add_argument(
         "--model", "-m",
-        default="gemini-3-pro-image-preview",
-        choices=["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"],
-        help="Model to use (pro recommended for composition)"
+        default="gemini-nano-banana-3",
+        choices=["gemini-nano-banana-3", "gemini-3-pro-image"],
+        help="Model to use (default: gemini-nano-banana-3)"
     )
     parser.add_argument(
         "--aspect", "-a",
@@ -147,8 +150,8 @@ def main():
     )
     parser.add_argument(
         "--size", "-s",
-        choices=["512", "1K", "2K", "4K"],
-        help="Output resolution (4K only with pro, 512 only with 3.1 flash)"
+        choices=["1K", "2K", "4K", "8K"],
+        help="Output resolution (default 1K; 8K is Nano Banana 3 only)"
     )
 
     args = parser.parse_args()

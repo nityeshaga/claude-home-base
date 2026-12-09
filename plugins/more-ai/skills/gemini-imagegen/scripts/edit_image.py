@@ -8,7 +8,7 @@ Usage:
 Examples:
     python3 edit_image.py photo.png "Add a rainbow in the sky" edited.png
     python3 edit_image.py room.jpg "Change the sofa to red leather" room_edited.jpg
-    python3 edit_image.py portrait.png "Make it look like a Van Gogh painting" artistic.png --model gemini-3-pro-image-preview
+    python3 edit_image.py portrait.png "Make it look like a Van Gogh painting" artistic.png --model gemini-3-pro-image
 
 Environment:
     GEMINI_API_KEY - Required (set via Claude Desktop environment settings)
@@ -23,6 +23,9 @@ from PIL import Image
 from google import genai
 from google.genai import types
 
+
+# v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
+HTTP_OPTIONS = types.HttpOptions(api_version="v1beta", timeout=600_000)
 
 API_KEY_ERROR = """
 GEMINI_API_KEY environment variable not set.
@@ -49,10 +52,12 @@ def edit_image(
     input_path: str,
     instruction: str,
     output_path: str,
-    model: str = "gemini-3.1-flash-image-preview",
+    model: str = "gemini-nano-banana-3",
     aspect_ratio: Optional[str] = None,
     image_size: Optional[str] = None,
-) -> Optional[str]:
+    background: Optional[str] = None,
+    thinking: Optional[str] = None,
+) -> tuple[list[str], Optional[str]]:
     """Edit an existing image based on text instructions.
 
     Args:
@@ -62,16 +67,20 @@ def edit_image(
         model: Gemini model to use
         aspect_ratio: Output aspect ratio
         image_size: Output resolution
+        background: auto, transparent or opaque
+        thinking: minimal, medium or high
 
     Returns:
-        Any text response from the model, or None
+        (paths of the saved images, any text response from the model).
+        A layer split returns several images: the first is saved to output_path,
+        the rest to output_1.png, output_2.png and so on, in the order returned.
     """
     api_key = get_api_key()
 
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"Input image not found: {input_path}")
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
 
     # Load input image
     input_image = Image.open(input_path)
@@ -84,9 +93,14 @@ def edit_image(
         image_config_kwargs["aspect_ratio"] = aspect_ratio
     if image_size:
         image_config_kwargs["image_size"] = image_size
+    if background:
+        image_config_kwargs["background"] = background.upper()
 
     if image_config_kwargs:
         config_kwargs["image_config"] = types.ImageConfig(**image_config_kwargs)
+
+    if thinking:
+        config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=thinking)
 
     config = types.GenerateContentConfig(**config_kwargs)
 
@@ -97,20 +111,21 @@ def edit_image(
     )
 
     text_response = None
-    image_saved = False
+    saved = []
+    stem, ext = os.path.splitext(output_path)
 
     for part in response.parts:
         if part.text is not None:
             text_response = part.text
         elif part.inline_data is not None:
-            image = part.as_image()
-            image.save(output_path)
-            image_saved = True
+            path = output_path if not saved else f"{stem}_{len(saved)}{ext}"
+            part.as_image().save(path)
+            saved.append(path)
 
-    if not image_saved:
+    if not saved:
         raise RuntimeError("No image was generated. Check your instruction and try again.")
 
-    return text_response
+    return saved, text_response
 
 
 def main():
@@ -124,9 +139,9 @@ def main():
     parser.add_argument("output", help="Output file path")
     parser.add_argument(
         "--model", "-m",
-        default="gemini-3.1-flash-image-preview",
-        choices=["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"],
-        help="Model to use (default: gemini-3.1-flash-image-preview)"
+        default="gemini-nano-banana-3",
+        choices=["gemini-nano-banana-3", "gemini-3-pro-image"],
+        help="Model to use (default: gemini-nano-banana-3)"
     )
     parser.add_argument(
         "--aspect", "-a",
@@ -135,23 +150,36 @@ def main():
     )
     parser.add_argument(
         "--size", "-s",
-        choices=["512", "1K", "2K", "4K"],
-        help="Output resolution (4K only with pro, 512 only with 3.1 flash)"
+        choices=["1K", "2K", "4K", "8K"],
+        help="Output resolution (default 1K; 8K is Nano Banana 3 only)"
+    )
+    parser.add_argument(
+        "--background", "-b",
+        choices=["auto", "transparent", "opaque"],
+        help="Background. transparent returns an RGBA PNG; save to a .png path"
+    )
+    parser.add_argument(
+        "--thinking", "-t",
+        choices=["minimal", "medium", "high"],
+        help="How much the model plans first. Use high for layer splits of dense images"
     )
 
     args = parser.parse_args()
 
     try:
-        text = edit_image(
+        saved, text = edit_image(
             input_path=args.input,
             instruction=args.instruction,
             output_path=args.output,
             model=args.model,
             aspect_ratio=args.aspect,
             image_size=args.size,
+            background=args.background,
+            thinking=args.thinking,
         )
 
-        print(f"Edited image saved to: {args.output}")
+        for path in saved:
+            print(f"Edited image saved to: {path}")
         if text:
             print(f"Model response: {text}")
 
