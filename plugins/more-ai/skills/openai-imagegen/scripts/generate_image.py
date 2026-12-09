@@ -17,7 +17,7 @@ Examples:
 The output format follows the file extension unless --format is given.
 
 Environment:
-    OPENAI_API_KEY - Required
+    OPENAI_API_KEY or OPENROUTER_API_KEY (see --provider)
 """
 
 import argparse
@@ -28,6 +28,7 @@ from openai_images import (
     COMPLEXITIES,
     GENERATE_FORMATS,
     PRESETS,
+    PROVIDERS,
     QUALITIES,
     SVG_AUTHOR_MODEL,
     OpenAIImageGenerator,
@@ -111,10 +112,17 @@ def main():
         help="Quality preset (overrides quality/size/format)",
     )
 
+    parser.add_argument(
+        "--provider",
+        default="auto",
+        choices=PROVIDERS,
+        help="'openai' or 'openrouter'. auto (default) uses OPENAI_API_KEY if set, else OPENROUTER_API_KEY",
+    )
+
     args = parser.parse_args()
 
     try:
-        gen = OpenAIImageGenerator()
+        gen = OpenAIImageGenerator(provider=args.provider)
         paths = gen.generate(
             prompt=args.prompt,
             output=args.output,

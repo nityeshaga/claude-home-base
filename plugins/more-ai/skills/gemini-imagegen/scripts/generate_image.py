@@ -7,11 +7,12 @@ Usage:
 
 Examples:
     python3 generate_image.py "A cat in space" cat.png
-    python3 generate_image.py "A logo for Acme Corp" logo.png --model gemini-3-pro-image-preview --aspect 1:1
+    python3 generate_image.py "A logo for Acme Corp" logo.png --model gemini-3-pro-image --aspect 1:1
     python3 generate_image.py "Epic landscape" landscape.png --aspect 16:9 --size 2K
+    python3 generate_image.py "Sticker of a smiling sun" sun.png --background transparent
 
 Environment:
-    GEMINI_API_KEY - Required (set via Claude Desktop environment settings)
+    GEMINI_API_KEY or OPENROUTER_API_KEY (see --provider)
 """
 
 import argparse
@@ -22,6 +23,12 @@ from typing import Optional
 from google import genai
 from google.genai import types
 
+import openrouter
+from openrouter import PROVIDERS, resolve_provider
+
+
+# v1beta carries transparency, layers and 8K. Layer splits and 8K can take minutes.
+HTTP_OPTIONS = types.HttpOptions(api_version="v1beta", timeout=600_000)
 
 API_KEY_ERROR = """
 GEMINI_API_KEY environment variable not set.
@@ -47,9 +54,11 @@ def get_api_key() -> str:
 def generate_image(
     prompt: str,
     output_path: str,
-    model: str = "gemini-3.1-flash-image-preview",
+    model: str = "gemini-nano-banana-3",
     aspect_ratio: Optional[str] = None,
     image_size: Optional[str] = None,
+    background: Optional[str] = None,
+    provider: Optional[str] = None,
 ) -> Optional[str]:
     """Generate an image from a text prompt.
 
@@ -58,13 +67,21 @@ def generate_image(
         output_path: Path to save the generated image
         model: Gemini model to use
         aspect_ratio: Aspect ratio (1:1, 16:9, 9:16, etc.)
-        image_size: Resolution (1K, 2K, 4K - 4K only for pro model)
+        image_size: Resolution (1K, 2K, 4K, 8K)
+        background: auto, transparent or opaque
 
     Returns:
         Any text response from the model, or None
     """
+    if resolve_provider(provider) == "openrouter":
+        _, text = openrouter.generate(
+            prompt, output_path, model=model, aspect_ratio=aspect_ratio,
+            image_size=image_size, background=background,
+        )
+        return text
+
     api_key = get_api_key()
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
 
     # Build config
     config_kwargs = {"response_modalities": ["TEXT", "IMAGE"]}
@@ -74,6 +91,8 @@ def generate_image(
         image_config_kwargs["aspect_ratio"] = aspect_ratio
     if image_size:
         image_config_kwargs["image_size"] = image_size
+    if background:
+        image_config_kwargs["background"] = background.upper()
 
     if image_config_kwargs:
         config_kwargs["image_config"] = types.ImageConfig(**image_config_kwargs)
@@ -113,9 +132,9 @@ def main():
     parser.add_argument("output", help="Output file path (e.g., output.png)")
     parser.add_argument(
         "--model", "-m",
-        default="gemini-3.1-flash-image-preview",
-        choices=["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"],
-        help="Model to use (default: gemini-3.1-flash-image-preview)"
+        default="gemini-nano-banana-3",
+        choices=["gemini-nano-banana-3", "gemini-3-pro-image"],
+        help="Model to use (default: gemini-nano-banana-3)"
     )
     parser.add_argument(
         "--aspect", "-a",
@@ -124,8 +143,20 @@ def main():
     )
     parser.add_argument(
         "--size", "-s",
-        choices=["512", "1K", "2K", "4K"],
-        help="Image resolution (4K only with pro, 512 only with 3.1 flash)"
+        choices=["1K", "2K", "4K", "8K"],
+        help="Image resolution (default 1K; 8K is Nano Banana 3 only)"
+    )
+    parser.add_argument(
+        "--background", "-b",
+        choices=["auto", "transparent", "opaque"],
+        help="Background. transparent returns an RGBA PNG; save to a .png path"
+    )
+
+    parser.add_argument(
+        "--provider",
+        default="auto",
+        choices=PROVIDERS,
+        help="'google' or 'openrouter'. auto (default) uses GEMINI_API_KEY if set, else OPENROUTER_API_KEY"
     )
 
     args = parser.parse_args()
@@ -137,6 +168,8 @@ def main():
             model=args.model,
             aspect_ratio=args.aspect,
             image_size=args.size,
+            background=args.background,
+            provider=args.provider,
         )
 
         print(f"Image saved to: {args.output}")
