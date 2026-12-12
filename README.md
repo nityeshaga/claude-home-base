@@ -68,7 +68,7 @@ plugins/
 │       ├── help-me-write/    # Collaborative writing (keeps your voice)
 │       ├── help-me-write-like-laura/  # An interview that pulls stories out of your work, written in your words
 │       ├── video-explainer/  # Narrated explainer videos built on real material
-│       ├── tutorial-to-booklet/  # HTML tutorial → print-ready A5 booklet and A4 PDFs, playables captured as frames
+│       ├── tutorial-to-booklet/  # HTML tutorial → print-ready PDF (A5 booklet or A4), playables captured as frames
 │       └── interview-me/     # Timed discovery interviews
 ├── more-ai/            # Gemini and OpenAI image generation, thinking
 │   └── skills/
