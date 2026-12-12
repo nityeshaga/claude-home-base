@@ -96,7 +96,7 @@ The first printed copy was all white to save ink, and its reader missed the colo
 
 ### Length
 
-The A5 goes on sheets of four pages, and a stapled booklet gets hard past about 15 sheets (60 pages). The original was 13. If the first build is long, look at where the space goes before shrinking type: oversized frames, a frame that does not earn its place, headings stranded at the foot of a page. The original went from 62 pages to 54 by tightening the frames alone, with the type untouched.
+The A5 goes on sheets of four pages, and a stapled booklet gets hard past about 15 sheets (60 pages). If the first build is long, look at where the space goes before shrinking type: oversized frames, a frame that does not earn its place, headings stranded at the foot of a page. The original went from 62 pages to 54 by tightening the frames alone, with the type untouched.
 
 ## 5. Look at every page
 
