@@ -1,6 +1,6 @@
 ---
 name: tutorial-to-booklet
-description: Turn an HTML tutorial (a course chapter, an explorable, any illustrated web page with JavaScript playables, quizzes or interactive diagrams) into a properly laid-out book as print-ready PDFs, always in two versions - an A5 folded booklet and a plain A4 - with each playable captured as a sequence of frames. Use whenever the user wants to print a tutorial or chapter, read it on paper, "make a booklet", "make this a PDF I can print", "turn chapter N into a book", or asks for the next chapter after an earlier booklet. Also use when revising a booklet made this way.
+description: Turn an HTML tutorial (a course chapter, an explorable, any illustrated web page with JavaScript playables, quizzes or interactive diagrams) into a properly laid-out book as a print-ready PDF - an A5 folded booklet, a plain A4, or both, whichever the user picks - with each playable captured as a sequence of frames. Use whenever the user wants to print a tutorial or chapter, read it on paper, "make a booklet", "make this a PDF I can print", "turn chapter N into a book", or asks for the next chapter after an earlier booklet. Also use when revising a booklet made this way.
 ---
 
 # Tutorial to booklet
@@ -13,7 +13,7 @@ Needs Python with `playwright` (and its Chromium), `beautifulsoup4`, `lxml`, `py
 
 ## What you deliver
 
-Two proofs from one source, because people choose by seeing them, and a screen does not settle size:
+Ask the user which they want before building anything: the A5 booklet, the plain A4, or both. Build only what they pick. If they cannot decide, a screen will not settle size, so offer to make both and show them side by side.
 
 | | A5 booklet | Plain A4 |
 |---|---|---|
@@ -41,7 +41,7 @@ Do not promise a page count before the first build. The first guess in the origi
 
 Drive each one in a real browser (Playwright, Chromium) to the states that teach something, and save a picture of each state plus the words the game says at that point. `example/capture.py` shows the pattern: inject a stylesheet, set inputs and click through the page's own handlers, screenshot the playable's element, and write a `meta.json` of labels and text.
 
-- **Capture once per format**, at the element width that will be printed: about 740 CSS px wide for A5 and 920 for A4, at `device_scale_factor=3`. Same pixels shrunk into A5 make the text inside a frame unreadable; at these widths it lands near 7.5pt in A5 and 9pt in A4.
+- **Capture at the width that will be printed** (once for each format, if making both): about 740 CSS px wide for A5 and 920 for A4, at `device_scale_factor=3`. Same pixels shrunk into A5 make the text inside a frame unreadable; at these widths it lands near 7.5pt in A5 and 9pt in A4.
 - **Freeze the page**: `transition:none; animation:none` on everything and `reduced_motion="reduce"`, or frames catch things mid-move.
 - **Take the controls out of the picture.** Hide buttons, slider tracks and reset links before the screenshot. A drawn button on paper invites a press that cannot happen. Keep the values the controls showed, as plain labels.
 - **Hide the game's own speech line** and print its text as type under the frame instead, so it is set in the book's fonts at a readable size.
@@ -104,11 +104,13 @@ The A5 goes on sheets of four pages, and a stapled booklet gets hard past about 
 python3 <this skill's folder>/scripts/preview.py out/<name>-a5.pdf /tmp/pv-a5
 ```
 
-Read every contact sheet for both formats, then zoom on the pages that carry frames, the map or diagram, and the quiz answers. Things that went wrong before: a heading alone at the bottom of a page, a long word overflowing a narrow column in one format only, a stray rule where an empty element still had a border, answers visible on the same spread as their questions. Each fix can move page breaks, so look again after it.
+Read every contact sheet, then zoom on the pages that carry frames, the map or diagram, and the quiz answers. Things that went wrong before: a heading alone at the bottom of a page, a long word overflowing a narrow column, a stray rule where an empty element still had a border, answers visible on the same spread as their questions. Each fix can move page breaks, so look again after it.
 
-The A4 is not a scaled A5. It has room for side-by-side layouts and wider frames, and its own things break. Build and check it as carefully as the one more likely to be printed, and rebuild it whenever the A5 changes, so the two proofs never disagree.
+If you are making both, the A4 is not a scaled A5. It has room for side-by-side layouts and wider frames, and its own things break. Check each as carefully as the other, and rebuild one whenever the other changes, so the two proofs never disagree.
 
 ## 6. Finish the files
+
+Run the lines for the format you are making.
 
 ```bash
 S=<this skill's folder>/scripts
@@ -116,7 +118,7 @@ python3 $S/bleed.py out/<name>-a5.pdf out/<name>-a5-final.pdf --margins 12,15,16
 python3 $S/bleed.py out/<name>-a4.pdf out/<name>-a4-final.pdf --margins 20,23,20,20 --max-band 45 --colour ...
 python3 $S/preview.py out/<name>-a5-final.pdf /tmp/pv-a5      # look again: bleed is a guess from pixels
 python3 $S/booklet_sides.py out/<name>-a5-final.pdf out/print  # pads to a multiple of 4, fronts, backs, test-sheet files, sheets.md
-python3 $S/size_compare.py out/<name>-a4-final.pdf 5 out/<name>-a5-final.pdf 4 out/size-comparison.png
+python3 $S/size_compare.py out/<name>-a4-final.pdf 5 out/<name>-a5-final.pdf 4 out/size-comparison.png   # only if you made both
 ```
 
 `bleed.py` judges from rendered pixels, so check its output: a heading band taller than `--max-band` stays at text width (raise it for the A4's larger headings), and a picture that happens to hold a wide strip of a tint colour can be mistaken for a section.
@@ -125,14 +127,14 @@ Keep each version the user has seen or printed under its own name (`-v1-printed`
 
 ## 7. Hand over
 
-Share both proofs and the size comparison image. Give the user:
+Share the proof (and the size comparison image, if you made both). Give the user:
 
-- a table: pages, sheets of paper, body text size, text size inside the frames, for each format;
+- a table: pages, sheets of paper, body text size, text size inside the frames;
 - where it gets small. In A5 the story text is normal paperback size; the frames and any map labels are the tight part. Say the real point sizes;
 - what the stapling needs at this sheet count;
 - every wording change, and which lines you wrote yourself (the frame labels), since those deserve the most suspicious read;
 - what you did not check (a line-by-line proofread, the tutorial's facts);
-- that nothing has printed, and that you can print one sample sheet of each size to hold.
+- that nothing has printed, and that you can print one sample sheet to hold.
 
 ## 8. Printing the booklet
 
