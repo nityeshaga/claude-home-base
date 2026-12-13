@@ -84,6 +84,15 @@ What a book has that the page did not:
 - **Source notes at the back**, where the web page had a collapsed footer. They are the first thing to cut if the count is just over a sheet boundary; say so and let the user choose.
 - **Nothing split that should stay whole**: `break-inside: avoid` on each frame with its two lines, on figures and on quiz rows; `break-after: avoid` on headings.
 
+### Pictures are shown whole
+
+Every picture appears in full: the whole drawing, every edge, nothing trimmed to fill a box. A cut-off picture loses the very thing it was drawn to show. On the first booklets the cover cropped a wide drawing to fill a tall page and cut off the man with the wheelbarrow, its whole point.
+
+- Set a picture's width and let its height follow (`height: auto`). Never give a picture a fixed height or `aspect-ratio`, and never use `object-fit: cover`, `background-size: cover`, an SVG `slice`, `overflow: hidden` around a picture, or a width over 100% that pushes it off the page.
+- If a picture does not suit its space, change the layout around it, never the picture: run it full width above or below the text, give it a page of its own, put two side by side at their own shapes. A wide picture on a tall cover goes across the lower part of the page at its own shape, with the title set in the empty space above and the page background matched to the picture's sky, so the two join.
+- Home printers cannot print the outer 3 to 5 mm of a sheet, so a picture that runs to the paper's edge is cut on paper even when the PDF looks whole. Keep pictures at least 6 mm inside every outer edge. The edge at the fold is not an outer edge.
+- `scripts/check_crops.py` measures how much of every picture reaches the page. It must report nothing for every format before you show the user a proof.
+
 ### Colour
 
 The first printed copy was all white to save ink, and its reader missed the colour: the coloured sections "really added variety to the reading experience". So keep the web page's rhythm.
@@ -104,7 +113,7 @@ The A5 goes on sheets of four pages, and a stapled booklet gets hard past about 
 python3 <this skill's folder>/scripts/preview.py out/<name>-a5.pdf /tmp/pv-a5
 ```
 
-Read every contact sheet, then zoom on the pages that carry frames, the map or diagram, and the quiz answers. Things that went wrong before: a heading alone at the bottom of a page, a long word overflowing a narrow column, a stray rule where an empty element still had a border, answers visible on the same spread as their questions. Each fix can move page breaks, so look again after it.
+Read every contact sheet, then zoom on the pages that carry frames, the map or diagram, and the quiz answers. Things that went wrong before: a picture with part of it cut off, a heading alone at the bottom of a page, a long word overflowing a narrow column, a stray rule where an empty element still had a border, answers visible on the same spread as their questions. Each fix can move page breaks, so look again after it.
 
 If you are making both, the A4 is not a scaled A5. It has room for side-by-side layouts and wider frames, and its own things break. Check each as carefully as the other, and rebuild one whenever the other changes, so the two proofs never disagree.
 
@@ -114,6 +123,8 @@ Run the lines for the format you are making.
 
 ```bash
 S=<this skill's folder>/scripts
+python3 $S/check_crops.py book-a5.html --text-width 120 --text-height 183   # must report 0 pictures cut; text area of the A5
+python3 $S/check_crops.py book-a4.html --text-width 170 --text-height 254   # and of the A4, if you made it
 python3 $S/bleed.py out/<name>-a5.pdf out/<name>-a5-final.pdf --margins 12,15,16,12 --colour green=#e1f3e9/#12a561 ...
 python3 $S/bleed.py out/<name>-a4.pdf out/<name>-a4-final.pdf --margins 20,23,20,20 --max-band 45 --colour ...
 python3 $S/preview.py out/<name>-a5-final.pdf /tmp/pv-a5      # look again: bleed is a guess from pixels
