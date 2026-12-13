@@ -28,7 +28,7 @@ dfn{font-style:normal;font-weight:700;color:var(--acc);border-bottom:.45mm solid
 .cover{page:cover;position:relative;width:{{pw}}mm;height:{{ph}}mm;overflow:hidden;break-after:page;padding:{{mt}}mm {{mi}}mm 0}
 .cover .tw{font-size:.86em;line-height:1.5}
 .cover h1{font-size:{{h1}}pt;line-height:.95;letter-spacing:-.02em;color:var(--b);margin:.32em 0 0 -.03em}
-.cover img{position:absolute;left:9mm;bottom:11mm;width:calc(100% - 18mm);max-width:none;height:57%;object-fit:cover;object-position:66% bottom}
+.cover img{position:absolute;left:9mm;bottom:11mm;width:calc(100% - 18mm);height:auto}
 
 /* contents */
 .front{break-after:page}
