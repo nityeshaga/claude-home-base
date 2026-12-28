@@ -32,8 +32,10 @@ from cargo_chief_safety import (
 
 # The Codex permissions profile a review turn runs under; defined entirely by the command's -c flags.
 CODEX_REVIEW_PERMISSIONS = "cc_review"
-# The token the review model's process carries: enough to read the PR, its code and its threads.
-REVIEW_READ_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "read"}
+# The token the review model's process carries: enough to read the PR, its code, its threads and its CI status.
+REVIEW_READ_TOKEN_PERMISSIONS = {
+    "contents": "read", "pull_requests": "read", "checks": "read", "statuses": "read", "actions": "read",
+}
 # Paths under $HOME the review sandbox may not read: credentials and the App key that mints tokens.
 REVIEW_DENIED_HOME_PATHS = (
     ".config/cargo-chief", ".config/gh", ".config/git", ".aws", ".ssh", ".git-credentials", ".netrc",

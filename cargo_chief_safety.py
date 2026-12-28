@@ -2186,7 +2186,9 @@ REVIEW_PR_ENV = "CARGO_CHIEF_REVIEW_PR"
 REVIEW_MODE_ENV = "CARGO_CHIEF_REVIEW_MODE"
 REVIEW_PASS_ENV = "CARGO_CHIEF_REVIEW_PASS"
 REVIEW_BASE_ENV = "CARGO_CHIEF_REVIEW_BASE"
-REVIEW_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "write"}
+REVIEW_TOKEN_PERMISSIONS = {
+    "contents": "read", "pull_requests": "write", "checks": "read", "statuses": "read", "actions": "read",
+}
 REVIEW_STRIPPED_ENV_KEYS = ("CC_AWS_PROFILE",)
 REVIEW_ONLY_DENY_RULES = (
     "Bash(*git push*)",
@@ -3097,7 +3099,9 @@ QUICK_LANE_DEFAULT_TIMEOUT = 240
 QUICK_LANE_TIMEOUT_BOUNDS = (30, 900)
 QUICK_HANDOFF_MARKER = "QUICK_LANE_HANDOFF"
 JIRA_READ_ONLY_ENV = "CARGO_CHIEF_JIRA_READ_ONLY"
-QUICK_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "read"}
+QUICK_TOKEN_PERMISSIONS = {
+    "contents": "read", "pull_requests": "read", "checks": "read", "statuses": "read", "actions": "read",
+}
 # No Bash: any command that can reach a secret can be shaped to print it. GitHub and Jira come from
 # the harness's own lookups (quick_lookup_commands) as data in the prompt.
 QUICK_TOOLS = "Read,Grep,Glob"

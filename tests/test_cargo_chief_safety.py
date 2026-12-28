@@ -2012,7 +2012,8 @@ class ReviewOnlyRoomTest(unittest.TestCase):
         self.assertEqual("keep-anthropic", env.pop("ANTHROPIC_API_KEY"))
         self.assertEqual({
             "PATH": "/usr/bin",
-            "CARGO_CHIEF_GITHUB_TOKEN_PERMISSIONS": '{"contents":"read","pull_requests":"write"}',
+            "CARGO_CHIEF_GITHUB_TOKEN_PERMISSIONS": (
+                '{"contents":"read","pull_requests":"write","checks":"read","statuses":"read","actions":"read"}'),
             "CARGO_CHIEF_REVIEW_ONLY": "1",
             "CARGO_CHIEF_REVIEW_SELF_LOGIN": "",
             "CARGO_CHIEF_REVIEW_REQUESTER_LOGIN": "",

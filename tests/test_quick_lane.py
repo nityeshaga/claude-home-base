@@ -128,7 +128,8 @@ class QuickEnvTest(unittest.TestCase):
 		            "CARGO_CHIEF_ESCALATION_CHANNEL", "CARGO_CHIEF_THREAD_BUNDLE_DIR"):
 			self.assertNotIn(key, env)
 		self.assertEqual("oauth-1", env["CLAUDE_CODE_OAUTH_TOKEN"])
-		self.assertEqual({"contents": "read", "pull_requests": "read"},
+		self.assertEqual({"contents": "read", "pull_requests": "read",
+		                  "checks": "read", "statuses": "read", "actions": "read"},
 		                 json.loads(env[safety.TOKEN_PERMISSIONS_ENV]))
 		self.assertEqual("1", env[safety.JIRA_READ_ONLY_ENV])
 		self.assertEqual(("/w", "UKIRK", "C2", "1.0"), (env["CARGO_CHIEF_ROOT"], env["CARGO_CHIEF_CURRENT_USER"],

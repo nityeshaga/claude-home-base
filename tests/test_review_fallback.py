@@ -142,7 +142,9 @@ class EnvTest(unittest.TestCase):
              "CARGO_CHIEF_ENV_FILE": "/elsewhere/home-base.env"},
             self_login="lisa", requester_login="ned", pr=PR, mode="full", pass_no=1, review_base="",
         )
-        self.assertEqual({"contents": "read", "pull_requests": "read"}, json.loads(env[TOKEN_PERMISSIONS_ENV]))
+        self.assertEqual({"contents": "read", "pull_requests": "read",
+                          "checks": "read", "statuses": "read", "actions": "read"},
+                         json.loads(env[TOKEN_PERMISSIONS_ENV]))
         for gone in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "SLACK_BOT_TOKEN", "AWS_PROFILE", "OPENAI_API_KEY",
                      "CARGO_CHIEF_ENV_FILE"):
             self.assertNotIn(gone, env)

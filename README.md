@@ -1183,8 +1183,8 @@ review-only controls (`review_fallback.py`, `_run_codex_review`). These replace 
 deny rules with an OS sandbox, and in places go further:
 
 - **No GitHub write token in the model's process.** The harness launches Codex through the App
-  wrapper with `REVIEW_READ_TOKEN_PERMISSIONS` (contents and pull requests, read). The turn writes
-  `review.json` and `review-post.json` (`{"verdict", "resolve"}`) in its thread workspace; after the
+  wrapper with `REVIEW_READ_TOKEN_PERMISSIONS` (contents, pull requests, checks, statuses and
+  actions, read). The turn writes `review.json` and `review-post.json` (`{"verdict", "resolve"}`) in its thread workspace; after the
   turn the harness reads both without following symlinks, copies the review to a file of its own,
   and posts it through `review_post.py submit` under the usual review write token, every value bound
   to its option (`--resolve=<id>`), so no thread id can read as another option. It then says in the
