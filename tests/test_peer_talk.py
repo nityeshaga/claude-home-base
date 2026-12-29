@@ -204,7 +204,7 @@ class PeerRoundTwoWiringTest(unittest.TestCase):
 		self.process = ast.unparse(bot_function("process_message_async"))
 
 	def test_a_peer_waits_instead_of_steering_a_running_turn(self):
-		steer = self.process.index("if session and session.turn_lock.locked() and (peer_turn or restart_note or thread_message):\n                raise _RerouteAfterTurn()")
+		steer = self.process.index("if session and session.turn_lock.locked() and (peer_turn or restart_note or usage_resume or thread_message):\n                raise _RerouteAfterTurn()")
 		self.assertLess(steer, self.process.index("session.turn_senders.add(user_id)"))
 
 	def test_a_peer_is_rechecked_against_codex_on_every_pass_and_never_replays_there(self):

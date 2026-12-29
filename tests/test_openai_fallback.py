@@ -137,6 +137,15 @@ class OpenAIFallbackTest(unittest.TestCase):
         ])
         self.assertEqual("out of capacity", result.error)
 
+    def test_a_turn_that_completes_after_an_error_did_not_fail(self):
+        error = json.dumps({"type": "error", "message": "Reconnecting... 1/5"})
+        done = json.dumps({"type": "turn.completed", "usage": {}})
+        result = parse_codex_events([error, done])
+        self.assertEqual((None, None), (result.error, result.reason))
+        self.assertIsNotNone(parse_codex_events([error]).error)
+        self.assertEqual("stopped", parse_codex_events([
+            done, json.dumps({"type": "turn.failed", "error": "stopped"})]).error)
+
     @patch("openai_fallback.subprocess.Popen")
     def test_runner_passes_prompt_via_stdin_and_never_raises_stderr(self, popen):
         process = popen.return_value

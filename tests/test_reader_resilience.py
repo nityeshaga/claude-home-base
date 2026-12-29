@@ -326,7 +326,7 @@ class ReviewReaderTest(unittest.TestCase):
 
     def test_a_work_turn_applies_its_release_before_its_claim_and_shows_the_note(self):
         order, posted = [], []
-        session = FakeSession([result()], on_text=posted.append)
+        session = FakeSession([result()], on_text=lambda text, notice=False: posted.append((text, notice)))
         session.workspace = type("W", (), {
             "bundle_claim_file": Path(__file__), "parking_claim_file": Path(__file__ + ".none"), "root": Path("."),
         })()
@@ -336,7 +336,7 @@ class ReviewReaderTest(unittest.TestCase):
             RUNTIME_POLICY=type("RuntimePolicy", (), {"max_live_bundles": 3}),
         )["_reader_loop"](session)
         self.assertEqual(["release", "claim"], order)
-        self.assertIn("Released X", posted)
+        self.assertIn(("Released X", True), posted)
 
     def test_stopping_a_review_kills_it_and_releases_the_request(self):
         session = self.review_session([])

@@ -478,7 +478,7 @@ class LimitPauseTest(unittest.TestCase):
         import threading
         import time
         self.state = {"until": 0.0, "announced": False}
-        self.ns = load({"_enter_limit_pause", "_limit_paused", "_limit_pause_until", "_parse_limit_reset",
+        self.ns = load({"_enter_limit_pause", "_limit_paused", "_limit_pause_until",
                         "_gmail_limit_wait"},
                        _limit_pause_lock=threading.Lock(), _limit_pause=self.state, time=time,
                        LIMIT_PAUSE_FALLBACK=1800, limit_reset_epoch=lambda text: None)

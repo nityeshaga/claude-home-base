@@ -81,6 +81,69 @@ def fallback_error_kind(error: str | None) -> str:
     }.get(error, "provider")
 
 
+REASON_MAX_CHARS = 200
+# Codex's own plain-text failures, reported in fixed words so nothing it quotes gets through.
+_PLAIN_REASONS = (
+    (re.compile(r"usage limit|out of credits|quota", re.IGNORECASE), "the OpenAI account is at its usage limit"),
+    (re.compile(r"rate limit|too many requests|\b429\b", re.IGNORECASE), "OpenAI is rate limiting this account"),
+    (re.compile(r"\b401\b|unauthorized|not logged in|log ?in again|refresh token", re.IGNORECASE),
+     "Codex is not logged in to OpenAI"),
+    (re.compile(r"context window|context length|too long", re.IGNORECASE), "the conversation is too long for the model"),
+    (re.compile(r"stream disconnected|connection|timed? ?out|\b50[0234]\b|overloaded|at capacity", re.IGNORECASE),
+     "OpenAI could not be reached or is overloaded"),
+)
+_UNSAFE_REASON_RE = re.compile(
+    r"https?://\S+|\S+@\S+|\b(?:sk|org|proj|req|resp|sess)[-_][\w-]+|(?=[A-Za-z+/_=-]*\d)[A-Za-z0-9+/_=-]{20,}"
+    r"|[A-Za-z0-9+/_=-]{32,}", re.IGNORECASE,
+)
+
+
+def _error_object(detail: object) -> dict:
+    """The provider's own error envelope (an ``error`` object) in a Codex failure, parsed or ending its text; else {}."""
+    if isinstance(detail, str) and "{" in detail:
+        try:
+            detail = json.loads(detail[detail.index("{"):])
+        except ValueError:
+            return {}
+    if not isinstance(detail, dict):
+        return {}
+    inner = detail.get("error")
+    if isinstance(inner, dict):
+        return {"status": detail.get("status"), **inner}
+    message = detail.get("message")
+    return _error_object(message) if isinstance(message, str) else {}
+
+
+def provider_error_reason(detail: object) -> str | None:
+    """Why the provider failed a turn, short and safe to post in Slack; None when it gave nothing usable.
+
+    Only a structured error's own message is quoted. Free text is matched to fixed wording, because it
+    could repeat part of the prompt.
+    """
+    error = _error_object(detail)
+    message = error.get("message")
+    if isinstance(message, str) and (error.get("status") or error.get("type") or error.get("code")):
+        text = _UNSAFE_REASON_RE.sub("[removed]", message)
+        text = " ".join(re.sub(r"[<>`*_~|&\[\]()!\x00-\x1f\x7f]", " ", text).replace("@", " ").split())
+        if len(text) > REASON_MAX_CHARS:
+            text = text[:REASON_MAX_CHARS].rsplit(" ", 1)[0] + "..."
+        if text:
+            status = error.get("status")
+            return f"{text.rstrip('.')} (HTTP {status})" if isinstance(status, int) else text.rstrip(".")
+    outer = detail.get("message") if isinstance(detail, dict) else detail
+    plain = message if isinstance(message, str) else outer
+    if isinstance(plain, str):
+        return next((reason for pattern, reason in _PLAIN_REASONS if pattern.search(plain)), None)
+    return None
+
+
+def fallback_error_reason(result: "CodexTurnResult") -> str:
+    """The failed turn's reason for a person: the provider's own when it gave one, else the kind of failure."""
+    return result.reason or {
+        "timeout": "it ran out of time", "start": "Codex could not start",
+    }.get(fallback_error_kind(result.error), "OpenAI gave no reason")
+
+
 def model_notice_text(model: str, previous: str = "") -> str | None:
     """Build truthful model attribution, excluding CLI synthetic envelopes."""
     if not model or model == SYNTHETIC_MODEL or model == previous:
@@ -96,6 +159,7 @@ class CodexTurnResult:
     texts: list[str] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
     error: str | None = None
+    reason: str | None = None  # why the provider failed it, safe to post
 
 
 def parse_codex_events(lines: Iterable[str]) -> CodexTurnResult:
@@ -119,9 +183,12 @@ def parse_codex_events(lines: Iterable[str]) -> CodexTurnResult:
             usage = event.get("usage")
             if isinstance(usage, dict):
                 result.usage = usage
+            # Codex also reports errors it recovers from, such as a dropped stream it reconnects.
+            result.error = result.reason = None
         elif event_type in {"error", "turn.failed"}:
             detail = event.get("message") or event.get("error") or "Codex turn failed"
             result.error = str(detail)
+            result.reason = provider_error_reason(event) or provider_error_reason(detail) or result.reason
     return result
 
 

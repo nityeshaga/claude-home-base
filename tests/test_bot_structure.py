@@ -1,7 +1,9 @@
 import ast
+import builtins
 import re
 import inspect
 from pathlib import Path
+import symtable
 import sys
 import unittest
 
@@ -11,6 +13,20 @@ from cargo_chief_safety import format_audit_metadata
 
 
 class BotTurnStructureTest(unittest.TestCase):
+    def test_every_global_name_bot_uses_exists(self):
+        """The source-loading tests supply names themselves, so they cannot see a missing import."""
+        source = (Path(__file__).parents[1] / "bot.py").read_text(encoding="utf-8")
+        top = symtable.symtable(source, "bot.py", "exec")
+        bound = {symbol.get_name() for symbol in top.get_symbols() if symbol.is_assigned() or symbol.is_imported()
+                 or symbol.is_namespace()} | set(dir(builtins)) | {"__file__"}
+        used, tables = set(), [top]
+        while tables:
+            table = tables.pop()
+            tables.extend(table.get_children())
+            used |= {symbol.get_name() for symbol in table.get_symbols()
+                     if symbol.is_referenced() and (table is top or symbol.is_global())}
+        self.assertEqual(set(), {name for name in used - bound if not name.startswith("__")})
+
     def test_owner_timeout_does_not_override_delegate_timeout(self):
         tree = ast.parse(
             (Path(__file__).parents[1] / "bot.py").read_text(encoding="utf-8")

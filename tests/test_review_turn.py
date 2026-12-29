@@ -475,6 +475,7 @@ class ProcessReviewTest(unittest.TestCase):
         self.ns["_run_codex_review"] = mock.MagicMock()
         admission = self.admission()
         self.run_turn(admission)
+        self.assertEqual("Codex could not start", self.ns["_post_review_unavailable"].call_args.args[2])
         self.ns["_defer_review"].assert_called_once_with(admission)
         self.assertFalse(admission.started)
         self.ns["_run_codex_review"].assert_not_called()

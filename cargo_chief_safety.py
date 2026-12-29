@@ -175,12 +175,13 @@ def build_authority_envelope(
     restart_resume: str | None = None,
     thread_message_from: str | None = None,
     turn_limit_resume: str | None = None,
+    usage_limit_resume: str | None = None,
     pr_wake: list | None = None,
 ) -> str:
     """Wrap untrusted Slack content in harness-authenticated sender metadata.
 
     A review requester in a review-only room never carries operator or approver authority. A turn
-    the agent's own handoff started, one home-base starts after a restart or a hard-limit stop, or one
+    the agent's own handoff started, one home-base starts after a restart, a hard-limit stop or a usage limit, or one
     another of the agent's threads started with a thread message, or one a waited PR's change woke,
     carries the person's operator authority, never approval.
     """
@@ -192,7 +193,8 @@ def build_authority_envelope(
         named_approver = False
     elif not authority.allows(sender_id):
         raise SafetyError("cannot build an authority envelope for an unauthorized sender")
-    elif handoff_from or restart_resume or turn_limit_resume or thread_message_from or pr_wake:
+    elif (handoff_from or restart_resume or turn_limit_resume or usage_limit_resume or thread_message_from
+          or pr_wake):
         named_approver = False
         sender_authority = "authorized_operator"
     else:
@@ -226,6 +228,8 @@ def build_authority_envelope(
         payload["restart_resume_at"] = restart_resume
     if turn_limit_resume:
         payload["turn_limit_resume_at"] = turn_limit_resume
+    if usage_limit_resume:
+        payload["usage_limit_resume_at"] = usage_limit_resume
     if thread_message_from:
         payload["thread_message_from_thread"] = thread_message_from
     if pr_wake:
@@ -2888,6 +2892,14 @@ def _build_harness_prompt(
         "change in the thread's bundle, or a reply posted in the thread); otherwise it stops and asks the "
         "person, and a person's message starts the count again. The person's operator authority covers "
         "carrying on with the work, but the turn never satisfies an approval gate: ask again in this thread.\n"
+        "- A turn whose envelope has usage_limit_resume_at was started by home-base, not by a new message: "
+        "Claude's usage limit stopped this request at that time, the OpenAI fallback could not finish it, and "
+        "the limit has since reset. Its untrusted_message is the person's earlier message or messages, or "
+        "home-base's resume note, delivered again. Part of the work may already be done: check where things "
+        "stand, and read the thread for anything said since, before you continue; redo nothing that already "
+        "finished, and look again at anything that was mid-write. The person's operator authority covers "
+        "carrying on with the work, but the turn never satisfies an approval gate: ask again in this thread. "
+        "Home-base does this once per request; at a second usage limit it asks the person.\n"
         "- A turn whose current_sender.authority is review_notice is a wake-up from home-base: "
         "the peer agent's review turn on the PR in review_notice_pr ended, or the peer declined the "
         "request (the message says which; a declined request left nothing on the PR and is not a "

@@ -1249,7 +1249,27 @@ turns run under their own `cc_review` table and check only that the CLI and prof
 authenticated Slack authority envelope, autonomous overlay, working directory or bound bundle,
 private escalation route, parking claim and audit metadata are carried into the fallback turn.
 The OpenAI session id is persisted per Slack thread, so a thread that crosses providers remains on
-OpenAI rather than oscillating when Claude credits return.
+OpenAI rather than oscillating when Claude credits return. A thread whose first Codex turn the
+provider failed saves no session, so it goes back to Claude.
+
+**When the fallback fails too.** The thread is told why (`fallback_error_reason`), and the service log and
+the `FALLBACK_INTERACTION` audit line carry the same text; a review that could not run says it once. Only the
+message inside a provider's own `error` object is quoted, shortened and stripped of links, addresses and anything
+shaped like a key; free text is matched to fixed wording, because it could repeat part of a prompt.
+
+If the provider failed the turn (not a stop, not a timeout), the person's request is then saved in
+`limit-waits.json` (`limit_waits.py`) and started once when Claude's limit resets, and the thread says so
+with the time. `stop` in the thread cancels everything waiting there, up to the moment the work starts, and
+says so. If the same person gets an answer in the thread first, from either provider, their request is dropped
+with a note; a later message of theirs that also fails joins it. A request waits while its thread is busy, and
+one whose thread has moved to OpenAI by then is dropped with a note. The restart is a `restart_resume` turn marked
+`usage_limit`: it runs as the person with operator authority, never approval, its envelope carries
+`usage_limit_resume_at`, and it queues when every session is busy. A restart of home-base keeps the wait,
+and the journal entry of a turn that is already waiting is dropped, so the work runs once. The person is
+asked to send it again instead when the notice named no reset time, the thread runs on OpenAI, or this work
+was already restarted once (`usage_resumed`, kept in the journal and by hard-limit continuations). Review,
+notice, peer, thread-message and forwarded turns are never saved, nor is a channel message that neither
+mentions the agent nor replies in a thread it already has a session in. A wait older than eight days is dropped with a note. `USAGE_LIMIT_WAIT` audit lines record each step.
 
 The approved routing equivalents are Sol/high for the owning thread, Sol/medium for bounded
 engineering, Terra/high for mechanical or high-volume work, and Luna/medium for read-only search.
