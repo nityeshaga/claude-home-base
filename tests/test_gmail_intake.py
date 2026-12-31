@@ -1013,6 +1013,21 @@ class CheckingTurnTest(unittest.TestCase):
         self.assertTrue(ok("mx.google.com; dmarc=pass (p=REJECT (nested) dis=NONE) header.from=example.net",
                            "a@example.net"))
         self.assertTrue(ok("mx.google.com; dmarc = PASS header.from = example.net", "a@example.net"))
+        # A group relay: the arc= comment carries the original sender's own dmarc=, and Gmail quotes a
+        # header.b prefix that holds + or /.
+        self.assertTrue(ok(
+            'mx.google.com;       dkim=pass header.i=@example.net header.s=google header.b="Ab+c/9Xy";'
+            "       arc=pass (i=2 spf=pass spfdomain=mg.relay.example.org dkim=pass dkdomain=relay.example.org"
+            " dmarc=pass fromdomain=example.org);       spf=pass (google.com: domain of"
+            " group+bnc@example.net designates 192.0.2.1 as permitted sender) smtp.mailfrom=group+bnc@example.net;"
+            "       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=example.net;"
+            "       dara=neutral header.i=@example.net", "a@example.net"))
+        self.assertTrue(ok("mx.google.com; dkim=pass (dmarc=fail) header.i=@x; dmarc=pass header.from=example.net",
+                           "a@example.net"))
+        self.assertTrue(ok("mx.google.com; arc=pass (i=1 spf=pass DMARC = fail); dmarc=pass header.from=example.net",
+                           "a@example.net"))
+        self.assertTrue(ok('mx.google.com; dkim=pass header.b="a(b;c"; dmarc=pass header.from=example.net',
+                           "a@example.net"))
         for verdict, address in (
             ("none", "a@example.net"),
             ("mx.google.com; dmarc=fail header.from=example.net", "a@example.net"),
@@ -1031,10 +1046,13 @@ class CheckingTurnTest(unittest.TestCase):
             ("mx.google.com; dmarc=pass x) header.from=example.net", "a@example.net"),
             ("mx.google.com; dmarc=pass (header.from=example.net)", "a@example.net"),
             ("mx.google.com; dmarc=pass (a (b) c header.from=example.net", "a@example.net"),
-            ("mx.google.com; dkim=pass (dmarc=fail) header.i=@x; dmarc=pass header.from=example.net",
+            ('mx.google.com; dkim=pass header.b="ab; dmarc=pass header.from=example.net', "a@example.net"),
+            ('mx.google.com; dkim=pass header.b="a\\"b"; dmarc=pass header.from=example.net', "a@example.net"),
+            ('mx.google.com; spf=pass smtp.mailfrom="x; dmarc=pass header.from=example.net"@example.org; '
+             "dmarc=fail header.from=example.net", "a@example.net"),
+            ('mx.google.com; spf=pass smtp.mailfrom="x; dmarc=pass header.from=example.net"@example.org',
              "a@example.net"),
-            ("mx.google.com; arc=pass (i=1 spf=pass DMARC = fail); dmarc=pass header.from=example.net",
-             "a@example.net"),
+            ("mx.google.com; dmarc=pass (dmarc=pass header.from=example.net)", "a@example.net"),
             ("mx.google.com; dmarc=pass header.from=example.net; spf=pass header.from=example.org",
              "a@example.net"),
             ("mx.google.com; dkim=pass Header.From=example.org; dmarc=pass header.from=example.net",

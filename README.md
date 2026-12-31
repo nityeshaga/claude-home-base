@@ -744,10 +744,12 @@ verdict (labelled as the harness's, not the email's), the sender lookup, the acc
 point keyed by the confirmed account; none exist yet) and the plain-text body (capped).
 
 The harness parses the verdict itself: it passes only when it holds exactly one DMARC result, that result
-is `pass`, and its `header.from` is the domain of the From address (case-insensitive). Anything ambiguous
-fails: a double quote, a backslash or unbalanced parentheses anywhere in the verdict, `dmarc=` (any case,
-spaces allowed around `=`) anywhere but that one result, or `header.from` more than once. Parenthesised
-comments are dropped before the result is read. Only then does it
+is `pass`, and its `header.from` is the domain of the From address (case-insensitive). Quoted values
+(Gmail quotes a `header.b` prefix holding `+` or `/`) are emptied and parenthesised comments dropped
+first, because a relay such as a Google Group adds an `arc=` comment with the original sender's own
+`dmarc=`. Anything ambiguous fails: a backslash anywhere, a quote left unpaired, unbalanced parentheses,
+`dmarc=` (any case, spaces allowed around `=`) outside the comments anywhere but that one result, or
+`header.from` more than once outside them. Only then does it
 run the sender lookup and the account reads; otherwise the sender is
 `{"available": false, "reason": "unverified"}` and there are no reads. A sender is confirmed only when the
 verdict passes and the lookup found them, and a `draft` for anyone else is downgraded to an `ask`. The
